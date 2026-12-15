@@ -1,1 +1,14 @@
 *\(copy\)
+
+# Build outputs (see Makefile)
+*.o
+*.d
+bin/
+build/
+
+# Logs and runtime output
+*.log
+events/*.jpg
+__pycache__/
+
+# Note: prebuilt parser .so files and *.engine files are intentionally tracked.
