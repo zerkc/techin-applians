@@ -1,0 +1,10 @@
+BaseConfig:
+  minDetectorConfidence: 0.35
+
+TargetManagement:
+  probActivation: 0.60
+  probDeactivation: 0.30
+  maxShadowTrackingAge: 30
+
+TargetEstimation:
+  minTrackerConfidence: 0.35

@@ -1,0 +1,16 @@
+[property]
+gpu-id=0
+net-scale-factor=0.0039215697906911373
+model-color-format=0
+onnx-file=/workspace/techint_epp/modelos/yolov8n.onnx
+# El archivo con las 80 clases en español que guardaste antes:
+labelfile-path=/workspace/techint_epp/configs/labels.txt
+num-detected-classes=80
+cluster-mode=2 # O el que requiera tu parseador custom
+network-type=0
+parse-bbox-func-name=NvDsInferParseCustomYoloV8
+custom-lib-path=/workspace/techint_epp/custom/impl_person/libnvdsinfer_person.so
+
+# Si SOLO quieres ver vehículos y ignorar las otras 76 clases, descomenta esta línea:
+# filter-out-class-ids=0;1;4;6;8;9;... (escribe todos los IDs que NO sean 2,3,5,7 separados por punto y coma)
+

@@ -1,0 +1,25 @@
+[property]
+enable=1
+config-width=1920
+config-height=1080
+osd-mode=2
+display-roi-config=1
+display-analytics-text=1
+
+[roi-filtering-stream-0]
+enable=1
+# ROI Histórico Oficial Cámara 555 (Grúa Sudoeste)
+roi-columna=1247;381;1123;465;1349;577;1449;471
+class-id=0;24;26;28
+
+[roi-filtering-stream-1]
+enable=1
+# ROI Histórico Oficial Cámara 556 (Grúa Sudeste)
+roi-columna=474;461;673;392;792;483;566;579
+class-id=0;24;26;28
+
+[roi-filtering-stream-2]
+enable=1
+# Cámara 554 (Grúa Complementaria) - Libre de columnas y anulada en ceros
+roi-columna=0;0;0;0;0;0;0;0
+class-id=0

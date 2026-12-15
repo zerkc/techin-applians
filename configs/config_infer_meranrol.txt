@@ -1,0 +1,23 @@
+[property]
+gpu-id=0
+net-scale-factor=0.0039215697906911373
+onnx-file=/workspace/meranrol_epp/modelos/meranrol.onnx
+model-engine-file=/workspace/meranrol_epp/modelos/meranrol.onnx_b1_gpu0_fp16.engine
+labelfile-path=/workspace/meranrol_epp/labels.txt
+batch-size=1
+network-mode=2
+num-detected-classes=1
+interval=0
+gie-unique-id=1
+process-mode=1
+network-type=0 
+infer-dims=3;640;640
+cluster-mode=4
+output-blob-names=output0
+parse-bbox-func-name=NvDsInferParseCustomYoloV8
+custom-lib-path=/workspace/meranrol_epp/custom/impl_person/libnvdsinfer_person.so
+# SOLUCIÓN CRÍTICA AL ERROR VIC -3: Forzar el uso de memoria de GPU para transformaciones escaladas
+nvbuf-memory-type=0
+
+[class-attrs-all]
+pre-cluster-threshold=0.15

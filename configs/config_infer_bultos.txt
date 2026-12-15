@@ -1,0 +1,26 @@
+[property]
+gpu-id=0
+net-scale-factor=0.0039215697906911373
+# Apuntamos al ONNX legítimo de 12.2 MB que bajamos antes
+onnx-file=/workspace/techint_epp/modelos/yolov8n.onnx
+model-engine-file=/workspace/techint_epp/modelos/yolov8n.onnx_b1_gpu0_fp16.engine
+labelfile-path=/workspace/techint_epp/configs/labels_persona.txt
+process-mode=1
+force-implicit-batch-dim=0
+batch-size=1
+network-mode=2
+# Activamos el escaneo sobre las clases de bultos (mochila, valija, bolso, caja)
+num-detected-classes=80
+gie-unique-id=4
+operate-on-gie-id=1
+operate-on-class-ids=0
+infer-dims=3;640;640
+parse-bbox-func-name=NvDsInferParseCustomYoloV8_80Clases
+custom-lib-path=/workspace/techint_epp/custom/impl_yolov8_80clases/libnvdsinfer_custom_yolov8_80clases.so
+network-type=0
+
+[class-attrs-all]
+threshold=0.15
+group-threshold=1
+eps=0.2
+border-width=1

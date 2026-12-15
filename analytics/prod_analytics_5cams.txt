@@ -1,0 +1,64 @@
+[property]
+enable=1
+config-width=1920
+config-height=1080
+osd-mode=2
+display-font-size=12
+
+# --- CONFIGURACIÓN DE COLORES PARA LAS ZONAS PRINCIPALES ---
+roi-color-RF-zona1=1;1;0;1
+roi-color-RF-zona2=1;1;0;1
+roi-color-RF-zona3=1;1;0;1
+roi-color-RF-zona4=1;1;0;1
+roi-color-RF-zona5=1;1;0;1
+
+# --- CONFIGURACIÓN DE COLORES PARA LAS NUEVAS ZONAS ADICIONALES (Cámaras 1 a 4) ---
+roi-color-RF-adicional1=0;1;0;1
+roi-color-RF-adicional2=0;1;0;1
+roi-color-RF-adicional3=0;1;0;1
+roi-color-RF-adicional4=0;1;0;1
+
+# --- CONFIGURACIÓN DE COLORES PARA LAS 4 COLUMNAS (Cámara 5) ---
+roi-color-base_columna1=0;1;0;1
+roi-color-base_columna2=0;1;0;1
+roi-color-base_columna3=0;1;0;1
+roi-color-base_columna4=0;1;0;1
+
+# Cámara 01
+[roi-filtering-stream-0]
+enable=1
+roi-RF-zona1=860;0;1600;200;900;740;190;190
+roi-RF-adicional1=1120;465;1240;380;1450;485;1330;580
+class-id=-1
+
+# Cámara 02
+[roi-filtering-stream-1]
+enable=1
+roi-RF-zona2=970;0;1750;240;1000;810;380;170 
+roi-RF-adicional2=465;475;675;400;775;480;555;580
+class-id=-1
+
+# Cámara 03
+[roi-filtering-stream-2]
+enable=1
+roi-RF-zona3=970;0;1600;130;900;700;260;260
+roi-RF-adicional3=405;520;585;410;715;475;515;600
+class-id=-1
+
+# Cámara 04
+[roi-filtering-stream-3]
+enable=1
+roi-RF-zona4=590;0;1690;0;945;600;240;140
+# RECALIBRADO Y ROTADO: Clavado exacto sobre el bloque rayado arriba a la derecha
+roi-RF-adicional4=1200;300;1300;235;1500;295;1410;385
+class-id=-1
+
+# Cámara 05
+[roi-filtering-stream-4]
+enable=1
+roi-RF-zona5=480;22;1430;22;1760;1000;120;1000
+roi-base_columna1=215;605;307;610;280;735;173;720
+roi-base_columna2=410;160;493;140;457;225;370;240
+roi-base_columna3=1430;155;1480;155;1560;230;1460;230
+roi-base_columna4=1600;610;1680;605;1730;730;1630;735
+class-id=-1
