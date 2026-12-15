@@ -1,0 +1,89 @@
+# techint_epp
+
+DeepStream application for PPE detection (helmets, sleeves, persons) on Jetson, with
+per-camera RTSP sources, optional ROI analytics, and Azure IoT telemetry.
+
+## Configuration
+
+All deployment settings come from environment variables or a `.env` file. Nothing needs to be
+recompiled or edited in the configs to change model version, analytics set, or cameras.
+
+### Layout
+
+```
+models/v1/      model set 1 (Jetson 1, master): ONNX, TensorRT engines, labels, config_infer_*.txt
+models/v2/      model set 2 (Jetson 2): same file set
+analytics/v1/   nvdsanalytics config set 1 (config_nvdsanalytics.txt)
+analytics/v2/   nvdsanalytics config set 2
+custom/         custom inference libraries (shared by both model sets)
+modelos/        symlink to models/v2, kept so the older flat paths still resolve
+configs/        tracker, DeepStream app and other configs (not version-specific)
+```
+
+The versioned `config_infer_*.txt` files use the placeholder `@APP_ROOT@` instead of absolute
+paths. At startup the application copies them to `/tmp/techint_cfg_<pid>/`, replaces the
+placeholder with `APP_ROOT`, and removes the copies on exit. The `nvdsanalytics` config is
+handled the same way.
+
+### Variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APP_ROOT` | `/workspace/techint_epp` | Deployment root that contains `models/`, `analytics/`, `custom/`. |
+| `MODEL_VERSION` | `v2` | Folder under `models/` used for PGIE and SGIE configs. |
+| `ANALYTICS_VERSION` | `v2` | Folder under `analytics/` used for `nvdsanalytics`. |
+| `CAMERA_COUNT` | `2` | Number of cameras. Must be at least 1. |
+| `CAMERA_<n>_URL` | none | RTSP URL of camera `n`, for `n` from 1 to `CAMERA_COUNT`. Required. |
+| `ENV_FILE` | `./.env` | Path of the `.env` file to read. |
+
+A missing `CAMERA_<n>_URL` stops the application at startup with an error that names the variable.
+An invalid `CAMERA_COUNT` or an unknown value for a boolean setting also stops it with an error.
+The application never prints RTSP URLs because they contain credentials.
+
+### Precedence and `.env` format
+
+1. A real environment variable wins over `.env`. Empty values count as unset.
+2. `.env` wins over the built-in default.
+3. A missing `.env` file is not an error. The startup log says so.
+
+`.env` syntax: one `KEY=VALUE` per line. Blank lines and lines starting with `#` are ignored.
+Surrounding whitespace is trimmed. Values may be wrapped in `'` or `"` quotes. Unquoted values end
+at an inline comment (`#` preceded by a space or tab), so `abc#def` stays intact.
+
+Copy `.env.example` to `.env` and fill in your values. `.env` is gitignored.
+
+### Cameras and ROI
+
+- Camera `n` (1-based) is source index `n-1` in the pipeline. Its nvdsanalytics group is
+  `[roi-filtering-stream-(n-1)]`.
+- The number of ROI groups is read from the selected analytics config at startup, and the log
+  reports it.
+- A camera without a group in that config still runs PPE detection (helmets, sleeves). The
+  application adds a no-ROI group for it in the generated copy: a zero polygon with `enable=1`
+  and `class-id=0`. The polygon matches nothing, so no ROI events are produced.
+- The column check (the 10-second `COLUMNA` probe) runs only for cameras 0 and 1, the only ones
+  with a certified column ROI. Other cameras skip it.
+- Telemetry camera ids are `557 + (n-1)`: camera 1 is 557 and camera 2 is 558, as before.
+- The tiler grid is `cols = ceil(sqrt(CAMERA_COUNT))`, `rows = ceil(CAMERA_COUNT / cols)`. Two cameras
+  give 1x2, the layout used so far. The output stays 1920x1080.
+
+### Verification
+
+Configuration parsing has a host-side test with no DeepStream dependency:
+
+```sh
+g++ -std=c++17 -Wall -Wextra -o /tmp/test_env_config tests/test_env_config.cpp && /tmp/test_env_config
+```
+
+The DeepStream application itself builds and runs only on the Jetson target (DeepStream 7.0 container).
+Build it there with `make` (the default target produces `bin/techint_app_refined` from `src/main.cpp`).
+
+### Known limitations
+
+- The no-ROI group uses a zero polygon. This is the same approach the v1 config used for a
+  camera without ROI. It has not been checked on hardware yet. If nvdsanalytics rejects it,
+  change `envcfg::with_default_roi_groups` in `src/env_config.hpp` to emit `enable=0`.
+- The column ROI coordinates are in tiler-mosaic space for the 1x2 layout. Adding cameras
+  changes the tile positions, so the column check for cameras 0 and 1 may no longer match the
+  scene when `CAMERA_COUNT` is greater than 2.
+- Event snapshots are written to `/workspace/techint_epp/events/`. This path is not yet driven by `APP_ROOT`.
