@@ -13,7 +13,7 @@ gpu-id=0
 #[source0]
 #enable=1
 #type=3
-#uri=file:///workspace/videos/cobod01.mp4
+#uri=file:///workspace/videos/sample01.mp4
 #num-sources=1
 #gpu-id=0 
 
@@ -21,14 +21,14 @@ gpu-id=0
 [source0]
 enable=1
 type=3
-uri=file:///workspace/videos/cobod02.mp4
+uri=file:///workspace/videos/sample01.mp4
 num-sources=1
 gpu-id=0 
 
 [source1]
 enable=1
 type=3
-uri=file:///workspace/videos/epp01.mp4
+uri=file:///workspace/videos/sample02.mp4
 num-sources=1
 gpu-id=0 
 [sink0]
@@ -48,19 +48,6 @@ enable=1
 type=2
 sync=0
 gpu-id=0
-
-[source3]
-enable=1
-type=3
-uri=file:///workspace/videos/cobod02.mp4
-num-sources=1
-gpu-id=0 
-[sink0]
-enable=1
-type=2
-sync=0
-gpu-id=0
-
 
 [streammux]
 gpu-id=0
@@ -114,10 +101,6 @@ operate-on-class-ids=0
 config-file=/workspace/techint_epp/configs/config_infer_mangas.txt
 batch-size=1
 interval=0
-bbox-border-color0=0.0;1.0;0.0;1.0
-bbox-border-color1=1.0;0.0;0.0;1.0
-bbox-bg-color0=0.0;1.0;0.0;0.05
-bbox-bg-color1=1.0;0.0;0.0;0.05
 
 [nvds-analytics]
 enable=1

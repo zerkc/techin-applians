@@ -38,7 +38,10 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
 
     std::vector<AccesorioDetectado> lista_accesorios;
 
-    // PASO 1: Recolectamos accesorios humanos (Componentes 2 y 3) y apagamos su dibujo de hardware defectuoso
+    // >>> LIMPIEZA DE PLANTA COMPLETA: Eliminamos las funciones de quemado manual de C++ <<<
+    // Dejamos que el elemento nativo nvdsanalytics maneje e inyecte de forma exclusiva el polígono original
+
+    // PASO 1: Recolectamos accesorios humanos (Componentes 2 y 3)
     for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL; l_obj = l_obj->next) {
         NvDsObjectMeta *obj_meta = (NvDsObjectMeta *) l_obj->data;
         if (!obj_meta) continue;
@@ -54,11 +57,6 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
             acc.bottom = acc.top + (int)obj_meta->rect_params.height;
             lista_accesorios.push_back(acc);
             
-            // >>> PURGA CROMÁTICA DE HARDWARE: Apagamos el borde del objeto secundario para que no tire la viga roja de lado a lado <<<
-            obj_meta->rect_params.border_width = 0;
-            obj_meta->rect_params.border_color = {0.0, 0.0, 0.0, 0.0};
-            obj_meta->rect_params.has_bg_color = 0;
-
             if (obj_meta->text_params.display_text != NULL) {
                 free(obj_meta->text_params.display_text); obj_meta->text_params.display_text = NULL;
             }
@@ -75,8 +73,6 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
             if (conf_persona < 15.0f) continue;
 
             uint64_t track_id_operario = obj_meta->object_id;
-            
-            // Forzamos un borde fino de 1px rojo/verde nativo reglamentario sobre la persona trackeada
             obj_meta->rect_params.border_width = 1;
 
             if (obj_meta->text_params.display_text != NULL) {
@@ -123,7 +119,7 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
                             std::ifstream f_img(path_event, std::ios::binary); std::string base64_real = "";
                             if (f_img.is_open()) {
                                 std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(f_img)), std::istreambuf_iterator<char>()); f_img.close();
-                                base64_real = codificar_base64_probes(reinterpret_cast<const unsigned char*>(buffer.data()), buffer.size());
+                                base64_real = calcular_base64_puro(buffer);
                             }
                             
                             int mapa_nube = (mi_codigo_regla == 1) ? 20 : (mi_codigo_regla == 2) ? 10 : (mi_codigo_regla == 3) ? 11 : 21;

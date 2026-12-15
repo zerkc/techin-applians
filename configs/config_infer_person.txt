@@ -1,27 +1,19 @@
 [property]
 gpu-id=0
 net-scale-factor=0.0039215697906911373
-#onnx-file=/workspace/techint_epp/modelos/yolov8n.onnx
 onnx-file=/workspace/techint_epp/modelos/operario08.onnx
-#model-engine-file=/workspace/techint_epp/modelos/yolov8n.onnx_b1_gpu0_fp16.engine
 model-engine-file=/workspace/techint_epp/modelos/operario08.onnx_b1_gpu0_fp16.engine
 labelfile-path=/workspace/techint_epp/configs/labels_persona.txt
-#labelfile-path=/workspace/techint_epp/configs/labels.txt
-force-implicit-batch-dim=0
 batch-size=1
-network-mode=2
-# Abrimos el detector principal único a las 80 clases de COCO
-num-detected-classes=80
+network-mode=1
+num-detected-classes=1
 gie-unique-id=1
 output-blob-names=output0
-infer-dims=3;640;640
-# >>> TU REVOLUCIÓN DE PLANTA: Vinculamos tu función y tu librería compilada hecha en casa <<<
-parse-bbox-func-name=NvDsInferParseCustomYoloV8_80Clases
-custom-lib-path=/workspace/techint_epp/custom/impl_yolov8_80clases/libnvdsinfer_custom_yolov8_80clases.so
+parse-bbox-func-name=NvDsInferParseCustomYolo
+custom-lib-path=/workspace/techint_epp/custom/impl_cascos/libnvdsinfer_custom_impl_cascos.so
 network-type=0
 
 [class-attrs-all]
-threshold=0.15
+pre-cluster-threshold=0.35
 group-threshold=1
 eps=0.2
-border-width=1

@@ -13,10 +13,7 @@ gpu-id=0
 #[source0]
 #enable=1
 #type=3
-#uri=file:///workspace/videos/impresora030.mp4
-type=3
-uri=file:///workspace/videos/cobod02.mp4
-
+uri=file:///workspace/videos/impresora030.mp4
 num-sources=1
 #gpu-id=0 
 

@@ -6,14 +6,36 @@
 #include <algorithm>
 #include <vector>               
 #include <fstream>
+#include <unistd.h>
 #include <cstring>
 #include "gstnvdsmeta.h"
 #include "analitica_columna.hpp"  
 #include "guardar_jpeg.hpp"
 
-#include "base64_utils.hpp"
-#include "hardware_detector.hpp"
-#include "analytics_columna_handler.hpp" // Inclusión de nuestro módulo limpio
+// Algoritmo local integrado de máxima velocidad
+static std::string codificar_base64_probes(const unsigned char* data, size_t input_length) {
+    static const char encoding_table[] = {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
+                                          'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',
+                                          'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X',
+                                          'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f',
+                                          'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n',
+                                          'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
+                                          'w', 'x', 'y', 'z', '0', '1', '2', '3',
+                                          '4', '5', '6', '7', '8', '9', '+', '/'};
+    std::string output = ""; output.reserve(((input_length + 2) / 3) * 4);
+    for (size_t i = 0; i < input_length; i += 3) {
+        uint32_t octet_a = i < input_length ? data[i] : 0;
+        uint32_t octet_b = i + 1 < input_length ? data[i + 1] : 0;
+        uint32_t octet_c = i + 2 < input_length ? data[i + 2] : 0;
+        uint32_t triple = (octet_a << 0x10) + (octet_b << 0x08) + octet_c;
+        output.push_back(encoding_table[(triple >> 3 * 6) & 0x3F]);
+        output.push_back(encoding_table[(triple >> 2 * 6) & 0x3F]);
+        output.push_back(i + 1 < input_length ? encoding_table[(triple >> 1 * 6) & 0x3F] : '=');
+        output.push_back(i + 2 < input_length ? encoding_table[(triple >> 0 * 6) & 0x3F] : '=');
+    }
+    return output;
+}
+
 #include "azure_iot_manager.hpp"
 #include "cooldown_manager.hpp"
 #include "epp_processor.hpp" 
@@ -32,31 +54,35 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
         int pitch = 1920 * 3; int img_width = 1920; int img_height = 1080;
         unsigned long tiempo_actual = (unsigned long)time(NULL);
 
-        InfoEquipo eq = detectar_hardware_y_camaras();
+        // >>> SANADO NATIVO CORREGIDO: Buffer de texto array real [256] para gethostname <<<
+        char host[256] = {0};
+        gethostname(host, 255); std::string name(host);
+        bool es_jetson01 = (name.find("jetson01") != std::string::npos);
 
-        std::vector<PuntoROI> roi_actual_0 = eq.es_jetson01 ? std::vector<PuntoROI>{{1120, 465}, {1240, 380}, {1450, 485}, {1330, 580}} : std::vector<PuntoROI>{{405, 380}, {585, 270}, {715, 335}, {515, 460}};
-        std::vector<PuntoROI> roi_actual_1 = eq.es_jetson01 ? std::vector<PuntoROI>{{465, 475}, {675, 400}, {775, 480}, {555, 580}} : std::vector<PuntoROI>{{1300, 200}, {1550, 150}, {1650, 240}, {1400, 310}};
+        int cam_id_0 = es_jetson01 ? 557 : 557;
+        int cam_id_1 = es_jetson01 ? 558 : 558;
+        
+        std::string log_tag0 = es_jetson01 ? "SUDOESTE (555)" : "NORESTE (557)";
+        std::string log_tag1 = es_jetson01 ? "SUDESTE (556)" : "NOROESTE (558)";
+
+        std::vector<PuntoROI> roi_actual_0 = es_jetson01 ? std::vector<PuntoROI>{{1120, 465}, {1240, 380}, {1450, 485}, {1330, 580}} : std::vector<PuntoROI>{{405, 380}, {585, 270}, {715, 335}, {515, 460}};
+        std::vector<PuntoROI> roi_actual_1 = es_jetson01 ? std::vector<PuntoROI>{{465, 475}, {675, 400}, {775, 480}, {555, 580}} : std::vector<PuntoROI>{{1300, 200}, {1550, 150}, {1650, 240}, {1400, 310}};
 
         if (ultimo_envio_columna_cam0 == 0) ultimo_envio_columna_cam0 = tiempo_actual;
         if (ultimo_envio_columna_cam1 == 0) ultimo_envio_columna_cam1 = tiempo_actual;
-
-        // Invocamos la extracción limpia del ROI de hardware modularizado
-        bool roi_obstruido_cam0 = false;
-        bool roi_obstruido_cam1 = false;
-        extraer_estado_roi_nativo(batch_meta, roi_obstruido_cam0, roi_obstruido_cam1);
 
         if (tiempo_actual != ultimo_print_segundero) {
             ultimo_print_segundero = tiempo_actual;
             long r0 = (10 - (long)(tiempo_actual - ultimo_envio_columna_cam0));
             long r1 = (10 - (long)(tiempo_actual - ultimo_envio_columna_cam1));
-            std::cout << "⏱️  [MONITOR ROI HARDWARE 10s] Próximo análisis -> [" << eq.log_tag0 << ": " << (r0 < 0 ? 0 : r0) << "s] | [" << eq.log_tag1 << ": " << (r1 < 0 ? 0 : r1) << "s]" << std::endl;
+            std::cout << "⏱️  [MONITOR EN VIVO 10s] Próximo envío -> [" << log_tag0 << ": " << (r0 < 0 ? 0 : r0) << "s] | [" << log_tag1 << ": " << (r1 < 0 ? 0 : r1) << "s]" << std::endl;
         }
 
         int idx_f = 0;
         for (NvDsFrameMetaList *l_frame = batch_meta->frame_meta_list; l_frame != NULL; l_frame = l_frame->next) {
             NvDsFrameMeta *frame_meta = (NvDsFrameMeta *) l_frame->data; if (!frame_meta) continue;
             int camara_id = (frame_meta->source_id == 0) ? (idx_f % 2) : frame_meta->source_id; 
-            int cam_id_operario = (camara_id == 0) ? eq.cam_id_0 : eq.cam_id_1;
+            int cam_id_operario = (camara_id == 0) ? cam_id_0 : cam_id_1;
 
             for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL; l_obj = l_obj->next) {
                 NvDsObjectMeta *obj_meta = (NvDsObjectMeta *) l_obj->data;
@@ -78,12 +104,18 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             }
             rx_min = min_x; ry_min = min_y; rx_max = max_x; ry_max = max_y;
 
-            int mi_codigo_columna = roi_obstruido_cam0 ? 5 : 6;
-            std::cout << "📢 [HARDWARE STATUS] Cam " << eq.cam_id_0 << " -> " << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") << std::endl;
+            int flag = 30; 
+            if (frame_bgr_data != NULL) {
+                double delta = calcular_cambio_base_columna(0, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
+                if (delta > 0.5 && delta < 25.0) flag = 31; 
+                
+                int mi_codigo_columna = (flag == 31) ? 5 : 6;
+                std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id_0 << " -> " 
+                          << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") 
+                          << " | Delta: " << delta << std::endl;
 
-            if (roi_obstruido_cam0 && frame_bgr_data != NULL) {
                 char path_c0[512];
-                g_snprintf(path_c0, sizeof(path_c0), "/workspace/techint_epp/events/columna_%d.jpg", eq.cam_id_0);
+                g_snprintf(path_c0, sizeof(path_c0), "/workspace/techint_epp/events/columna_%d.jpg", cam_id_0);
                 guardar_jpeg_plano(path_c0, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
                 
                 std::ifstream f_img(path_c0, std::ios::binary); std::string base64_real = "";
@@ -92,7 +124,7 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
                     base64_real = codificar_base64_probes(reinterpret_cast<const unsigned char*>(buffer.data()), buffer.size());
                 }
                 if (!base64_real.empty()) {
-                    AzureIoTManager::enviar_telemetria_directa(eq.cam_id_0, 999, mi_codigo_columna, base64_real, 95);
+                    AzureIoTManager::enviar_telemetria_directa(cam_id_0, 999, mi_codigo_columna, base64_real, (flag == 31) ? 95 : 100);
                 }
             }
         }
@@ -108,12 +140,18 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             }
             rx_min = min_x; ry_min = min_y; rx_max = max_x; ry_max = max_y;
 
-            int mi_codigo_columna = roi_obstruido_cam1 ? 5 : 6;
-            std::cout << "📢 [HARDWARE STATUS] Cam " << eq.cam_id_1 << " -> " << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") << std::endl;
+            int flag = 30;
+            if (frame_bgr_data != NULL) {
+                double delta = calcular_cambio_base_columna(1, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
+                if (delta > 0.5 && delta < 25.0) flag = 31;
+                
+                int mi_codigo_columna = (flag == 31) ? 5 : 6;
+                std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id_1 << " -> " 
+                          << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") 
+                          << " | Delta: " << delta << std::endl;
 
-            if (roi_obstruido_cam1 && frame_bgr_data != NULL) {
                 char path_c1[512];
-                g_snprintf(path_c1, sizeof(path_c1), "/workspace/techint_epp/events/columna_%d.jpg", eq.cam_id_1);
+                g_snprintf(path_c1, sizeof(path_c1), "/workspace/techint_epp/events/columna_%d.jpg", cam_id_1);
                 guardar_jpeg_plano(path_c1, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
                 
                 std::ifstream f_img(path_c1, std::ios::binary); std::string base64_real = "";
@@ -122,7 +160,7 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
                     base64_real = codificar_base64_probes(reinterpret_cast<const unsigned char*>(buffer.data()), buffer.size());
                 }
                 if (!base64_real.empty()) {
-                    AzureIoTManager::enviar_telemetria_directa(eq.cam_id_1, 999, mi_codigo_columna, base64_real, 95);
+                    AzureIoTManager::enviar_telemetria_directa(cam_id_1, 999, mi_codigo_columna, base64_real, (flag == 31) ? 95 : 100);
                 }
             }
         }
