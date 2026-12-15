@@ -1,0 +1,104 @@
+# Standalone build for the refinement copy of the main app (src/main.cpp).
+# Produces bin/techint_app_refined, so the original bin/techint_app is never touched.
+# Target: Jetson aarch64, DeepStream 7.0 (run inside the DeepStream container).
+#
+# This file is self-contained: it does NOT include the root Makefile.
+# Copy it to the repo root as Makefile.refine and always call it with -f.
+#
+# Usage (from /workspace/techint_epp):
+#   make -f Makefile.refine              Build bin/techint_app_refined (default)
+#   make -f Makefile.refine run          Build and run in foreground (Ctrl+C to stop)
+#   make -f Makefile.refine run-bg       Build and run in background (log: events/refined_output.log)
+#   make -f Makefile.refine logs         Follow the background log
+#   make -f Makefile.refine stop         Stop the background run
+#   make -f Makefile.refine check-env    Check DeepStream and configs are present
+#   make -f Makefile.refine clean-refined
+#   make -f Makefile.refine refine-help
+#
+# Overrides:
+#   REFINED_SRC=src/main_refined.cpp   work on a copy of main.cpp
+#   REFINED_BIN=bin/my_name            output binary name
+#   DS_ROOT=/path CUDA_ROOT=/path      non-default install locations
+
+DS_ROOT   ?= /opt/nvidia/deepstream/deepstream
+CUDA_ROOT ?= /usr/local/cuda
+CXX       ?= g++
+CXXSTD    ?= c++11
+CXXFLAGS  ?= -O2 -Wall -Wno-deprecated-declarations
+
+REFINED_SRC ?= src/main.cpp
+REFINED_BIN ?= bin/techint_app_refined
+REFINED_OBJ := build/refined_$(notdir $(REFINED_SRC:.cpp=.o))
+LOG_FILE    ?= events/refined_output.log
+
+# Locate the DeepStream headers (gstnvdsmeta.h): default path first, then search the container.
+# Override with DS_INC_DIR=/path/containing/gstnvdsmeta.h
+DS_INC_DIR ?= $(shell for d in $(DS_ROOT)/sources/includes $$(dirname "$$(find /opt/nvidia /usr/include /usr/local -name gstnvdsmeta.h 2>/dev/null | head -1)"); do [ -f "$$d/gstnvdsmeta.h" ] && { echo "$$d"; break; }; done)
+ifeq ($(DS_INC_DIR),)
+DS_INC_DIR := $(DS_ROOT)/sources/includes
+endif
+
+DS_INC    := -I$(DS_INC_DIR) -I$(CUDA_ROOT)/include
+DS_LIBDIR := $(DS_ROOT)/lib
+HDRS      := $(wildcard src/*.hpp)
+
+# GStreamer and GLib come from pkg-config.
+PKG_CFLAGS := $(shell pkg-config --cflags gstreamer-1.0 glib-2.0 2>/dev/null)
+PKG_LIBS   := $(shell pkg-config --libs gstreamer-1.0 glib-2.0 2>/dev/null)
+
+LDLIBS := $(PKG_LIBS) \
+	-L$(DS_LIBDIR) -lnvdsgst_meta -lnvds_meta -lnvbufsurface -lnvbufsurftransform \
+	-L$(CUDA_ROOT)/lib64 -lcudart \
+	-ljpeg -lcurl -lssl -lcrypto
+LDFLAGS := -Wl,-rpath,$(DS_LIBDIR) -Wl,-rpath,$(CUDA_ROOT)/lib64
+
+# Runtime loader path for run / run-bg.
+export LD_LIBRARY_PATH := $(DS_LIBDIR):$(CUDA_ROOT)/lib64:$(LD_LIBRARY_PATH)
+
+.DEFAULT_GOAL := refined
+.PHONY: refined run run-bg logs stop check-env clean-refined refine-help
+
+refined: check-env $(REFINED_BIN)
+
+$(REFINED_BIN): $(REFINED_OBJ) | bin
+	$(CXX) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+$(REFINED_OBJ): $(REFINED_SRC) $(HDRS) | build
+	$(CXX) $(CXXFLAGS) -std=$(CXXSTD) $(DS_INC) $(PKG_CFLAGS) -MMD -MP -c -o $@ $<
+
+bin build:
+	mkdir -p $@
+
+# Configs use absolute /workspace/techint_epp/... paths, so run inside the container.
+check-env:
+	@test -f $(DS_INC_DIR)/gstnvdsmeta.h || { echo "gstnvdsmeta.h not found (looked in $(DS_INC_DIR)). Run: find / -name gstnvdsmeta.h 2>/dev/null"; exit 1; }
+	@test -d $(DS_ROOT) || { echo "DeepStream not found at $(DS_ROOT) (are you inside the container?)"; exit 1; }
+	@test -d /workspace/techint_epp/configs || echo "WARNING: /workspace/techint_epp/configs missing; configs use absolute paths there"
+
+run: refined check-env
+	./$(REFINED_BIN)
+
+run-bg: refined check-env
+	@mkdir -p $(dir $(LOG_FILE))
+	nohup ./$(REFINED_BIN) > $(LOG_FILE) 2>&1 &
+	@echo "Started in background. Logs: $(LOG_FILE) (make -f Makefile.refine logs / stop)"
+
+logs:
+	tail -f $(LOG_FILE)
+
+stop:
+	pkill -f $(notdir $(REFINED_BIN)) || echo "not running"
+
+clean-refined:
+	rm -f $(REFINED_BIN) $(REFINED_OBJ) $(REFINED_OBJ:.o=.d)
+
+refine-help:
+	@echo "make -f Makefile.refine [refined|run|run-bg|logs|stop|check-env|clean-refined]"
+	@echo "  refined        Build $(REFINED_BIN) from $(REFINED_SRC) (default)"
+	@echo "  run            Build and run in foreground (Ctrl+C to stop)"
+	@echo "  run-bg         Build and run in background, logging to $(LOG_FILE)"
+	@echo "  logs / stop    Follow the log / kill the background run"
+	@echo "Headers: DS_INC_DIR=$(DS_INC_DIR)"
+	@echo "Variables: DS_ROOT=$(DS_ROOT) CUDA_ROOT=$(CUDA_ROOT) CXX=$(CXX) CXXSTD=$(CXXSTD)"
+
+-include $(REFINED_OBJ:.o=.d)
