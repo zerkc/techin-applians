@@ -1,0 +1,34 @@
+/bin/bash: line 1: lsmod: command not found
+/bin/bash: line 1: modprobe: command not found
+Warn: 'threshold' parameter has been deprecated. Use 'pre-cluster-threshold' instead.
+Unknown key 'border-width' for group [property]
+Unknown key 'border-width' for group [property]
+Unknown key 'border-width' for group [property]
+>>> [PIPELINE CONSAGRADO] Módulo nvdsanalytics encendido de par en par. Inicializando...
+0:00:06.415352448 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<secondary-gie-mangas>[00m NvDsInferContext[UID 3]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2095> [UID = 3]: deserialized trt engine from :/workspace/techint_epp/modelos/vest08.onnx_b1_gpu0_fp16.engine
+0:00:06.755769824 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<secondary-gie-mangas>[00m NvDsInferContext[UID 3]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2198> [UID = 3]: Use deserialized engine model: /workspace/techint_epp/modelos/vest08.onnx_b1_gpu0_fp16.engine
+0:00:06.768550715 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:343:notifyLoadModelStatus:<secondary-gie-mangas>[00m [UID 3]: Load new model:/workspace/techint_epp/configs/config_infer_mangas.txt sucessfully
+0:00:12.572810739 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<secondary-gie-cascos>[00m NvDsInferContext[UID 2]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2095> [UID = 2]: deserialized trt engine from :/workspace/techint_epp/modelos/helmet08.onnx_b1_gpu0_fp16.engine
+0:00:12.941278127 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<secondary-gie-cascos>[00m NvDsInferContext[UID 2]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2198> [UID = 2]: Use deserialized engine model: /workspace/techint_epp/modelos/helmet08.onnx_b1_gpu0_fp16.engine
+0:00:12.997043783 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:343:notifyLoadModelStatus:<secondary-gie-cascos>[00m [UID 2]: Load new model:/workspace/techint_epp/configs/config_infer_cascos.txt sucessfully
+Opening in BLOCKING MODE 
+Opening in BLOCKING MODE 
+WARNING: [TRT]: Using an engine plan file across different models of devices is not recommended and is likely to affect performance or even cause errors.
+WARNING: [TRT]: The getMaxBatchSize() function should not be used with an engine built from a network created with NetworkDefinitionCreationFlag::kEXPLICIT_BATCH flag. This function will always return 1.
+INFO: [Implicit Engine Info]: layers num: 2
+0   INPUT  kFLOAT images          3x640x640       
+1   OUTPUT kFLOAT output0         6x8400          
+
+WARNING: [TRT]: Using an engine plan file across different models of devices is not recommended and is likely to affect performance or even cause errors.
+WARNING: [TRT]: The getMaxBatchSize() function should not be used with an engine built from a network created with NetworkDefinitionCreationFlag::kEXPLICIT_BATCH flag. This function will always return 1.
+INFO: [Implicit Engine Info]: layers num: 2
+0   INPUT  kFLOAT images          3x640x640       
+1   OUTPUT kFLOAT output0         6x8400          
+
+gstnvtracker: Loading low-level lib at /opt/nvidia/deepstream/deepstream/lib/libnvds_nvmultiobjecttracker.so
+[NvMultiObjectTracker] Initialized
+Setting min object dimensions as 16x16 instead of 1x1 to support VIC compute mode.
+0:00:13.020084147 [31m  954[00m 0xaaab466875c0 [33;01mWARN   [00m [00m             nvinfer gstnvinfer.cpp:679:gst_nvinfer_logger:<primary-gie>[00m NvDsInferContext[UID 1]: Warning from NvDsInferContextImpl::initialize() <nvdsinfer_context_impl.cpp:1244> [UID = 1]: Warning, OpenCV has been deprecated. Using NMS for clustering instead of cv::groupRectangles with topK = 20 and NMS Threshold = 0.5
+0:00:17.417077698 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<primary-gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::deserializeEngineAndBackend() <nvdsinfer_context_impl.cpp:2095> [UID = 1]: deserialized trt engine from :/workspace/techint_epp/modelos/operario08.onnx_b1_gpu0_fp16.engine
+0:00:17.772698078 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer.cpp:682:gst_nvinfer_logger:<primary-gie>[00m NvDsInferContext[UID 1]: Info from NvDsInferContextImpl::generateBackendContext() <nvdsinfer_context_impl.cpp:2198> [UID = 1]: Use deserialized engine model: /workspace/techint_epp/modelos/operario08.onnx_b1_gpu0_fp16.engine
+0:00:17.778697616 [31m  954[00m 0xaaab466875c0 [36mINFO   [00m [00m             nvinfer gstnvinfer_impl.cpp:343:notifyLoadModelStatus:<primary-gie>[00m [UID 1]: Load new model:/workspace/techint_epp/configs/config_infer_person.txt sucessfully

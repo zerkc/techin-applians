@@ -61,8 +61,8 @@ int main (int argc, char *argv[]) {
         std::cout << "Error creando componentes GStreamer" << std::endl; return -1;
     }
 
-    g_object_set (G_OBJECT (src1), "location", "rtsp://UXSOLUTIONS:ADMUX2025@98.97.148.7:555/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
-    g_object_set (G_OBJECT (src2), "location", "rtsp://UXSOLUTIONS:ADMUX2025@98.97.148.7:556/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
+    g_object_set (G_OBJECT (src1), "location", "rtsp://UXSOLUTIONS:ADMUX2025@148.222.212.57:555/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
+    g_object_set (G_OBJECT (src2), "location", "rtsp://UXSOLUTIONS:ADMUX2025@148.222.212.57:556/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
 
     g_object_set (G_OBJECT (streammux), "width", 1920, "height", 1080, "batch-size", 2, "batched-push-timeout", 40000, "live-source", TRUE, "nvbuf-memory-type", 0, NULL);
     g_object_set (G_OBJECT (tiler), "rows", 1, "columns", 2, "width", 1920, "height", 1080, NULL);

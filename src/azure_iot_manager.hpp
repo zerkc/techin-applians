@@ -5,6 +5,8 @@
 #include <sstream>
 #include <iostream>
 #include <vector>
+#include <map>
+#include <mutex>
 #include <curl/curl.h>
 #include <ctime>
 #include <openssl/hmac.h>
@@ -71,13 +73,40 @@ private:
         return std::string(buf);
     }
 
+    // Evita enviar ráfagas del mismo operario/evento en cada frame
+    static bool verificar_cooldown(int camara_id, uint64_t object_id, int frame_num, int segundos_espera = 10) {
+        static std::map<std::string, time_t> historial_envios;
+        static std::mutex mtx;
+        std::lock_guard<std::mutex> lock(mtx);
+
+        std::string clave = std::to_string(camara_id) + "_" + std::to_string(object_id) + "_" + std::to_string(frame_num);
+        time_t ahora = time(NULL);
+
+        if (historial_envios.count(clave) && (ahora - historial_envios[clave]) < segundos_espera) {
+            return false; // Todavía en tiempo de espera, ignorar frame repetido
+        }
+        historial_envios[clave] = ahora;
+        return true;
+    }
+
 public:
     static void enviar_telemetria_directa(int camara_id, uint64_t object_id, int frame_num, const std::string& base64_imagen, int porcentaje_confianza) {
-        const std::string HOSTNAME   = "iothub-techint-premiun.azure-devices.net";
-        const std::string DEVICE_ID  = "jetson01";
-        const std::string PRIMARY_KEY = "VqFl5rahUnZO3YOuEzRC84Ixxj/RjswXcAIoTG8TCZA=";
-
+       const std::string HOSTNAME   = "iothub-teic-sd-inn-prd-eu2-1.azure-devices.net";
+        const std::string DEVICE_ID  = "jetson_techint_01";
+        const std::string PRIMARY_KEY = "VkMUle12Hrz8BrEjnq4sEqXB4yRHRcWJE2Qo4ZeboXs=";
         if (base64_imagen.empty()) return;
+
+        // 1. Filtro anti-saturación (máximo 1 envío cada 10s por mismo operario/evento)
+        if (!verificar_cooldown(camara_id, object_id, frame_num, 10)) {
+            return;
+        }
+
+        // 2. Validar límite estricto de Azure IoT Hub (256 KB)
+        if (base64_imagen.size() > 240000) {
+            std::cout << "  ⚠️ [AZURE CLOUD] -> Imagen demasiado pesada (" << (base64_imagen.size() / 1024) 
+                      << " KB). Azure rechazará >256 KB. Reducí resolución/calidad JPEG." << std::endl;
+        }
+
         std::string token_sas_dinamico = generar_sas_token(HOSTNAME, DEVICE_ID, PRIMARY_KEY);
 
         // >>> DICTIONARY OFICIAL SIDERCA INMUTABLE EN LA RAIZ DEL PAYLOAD <<<
@@ -111,34 +140,52 @@ public:
 
         CURL* curl = curl_easy_init();
         if (curl) {
+            char errbuf[CURL_ERROR_SIZE];
+            errbuf[0] = 0;
+
             struct curl_slist* headers = NULL;
-            headers = curl_slist_append(headers, "Content-Type: application/json");
+            headers = curl_slist_append(headers, "Content-Type: application/json; charset=utf-8");
+            // Desactivar Expect: 100-continue (evita bloqueos con payloads grandes en firewalls/proxies)
+            headers = curl_slist_append(headers, "Expect:");
             std::string auth_header = "Authorization: " + token_sas_dinamico;
             headers = curl_slist_append(headers, auth_header.c_str());
 
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
             curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)payload.size());
             curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+            
+            // Ajustes críticos de red y multihilo
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+            curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +[](void *, size_t size, size_t nmemb, void *) -> size_t { return size * nmemb; });
 
             CURLcode res = curl_easy_perform(curl);
             if (res == CURLE_OK) {
-                long response_code; curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+                long response_code = 0;
+                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
                 if (response_code == 204 || response_code == 200) {
                     std::cout << "  📡 📶 [AZURE CLOUD] -> 🚀 📦 [ENVÍO PREMIUM EXITOSO] -> Evento: " 
-                              << tipo_evento_validado << " | Cam: " << camara_id << " (HTTP " << response_code << ") ✅" << std::endl;
+                              << tipo_evento_validado << " | Cam: " << camara_id 
+                              << " | Peso: " << (payload.size() / 1024) << "KB (HTTP " << response_code << ") ✅" << std::endl;
                 } else {
                     std::cout << "  📡 📴 [AZURE CLOUD] -> ⚠️  ❌ [REBOTE] -> Código Error: " << response_code << " 🛑" << std::endl;
                 }
             } else {
-                std::cout << "  🚨 🔌 [NETWORK CRITICAL] -> ❌ [ERROR CURL: " << curl_easy_strerror(res) << "] 🛑" << std::endl;
+                std::cout << "  🚨 🔌 [NETWORK CRITICAL] -> ❌ [ERROR CURL: " << curl_easy_strerror(res) 
+                          << " | Detalle: " << errbuf << "] 🛑" << std::endl;
             }
-            curl_slist_free_all(headers); curl_easy_cleanup(curl);
+            curl_slist_free_all(headers);
+            curl_easy_cleanup(curl);
         }
     }
 };
 
 #endif // AZURE_IOT_MANAGER_HPP
+
