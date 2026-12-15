@@ -40,9 +40,31 @@ static std::string codificar_base64_probes(const unsigned char* data, size_t inp
 #include "cooldown_manager.hpp"
 #include "epp_processor.hpp" 
 
-static unsigned long ultimo_envio_columna_cam0 = 0;
-static unsigned long ultimo_envio_columna_cam1 = 0;
+// Number of cameras in the running pipeline (CAMERA_COUNT). main() sets it before PLAYING.
+static int g_camera_count = 2;
+
+// Telemetry id for the camera at source index `index` (0-based). Cameras 0 and 1 keep the ids used so far.
+static int telemetry_camera_id (int index) { return 557 + index; }
+
+static unsigned long ultimo_envio_columna[2] = {0, 0};
 static unsigned long ultimo_print_segundero = 0;
+
+// Column check for one camera. The column ROIs are certified only for source indices 0 and 1;
+// every other camera runs PPE detection and skips this check.
+struct CanalColumna {
+    int indice;                      // source index (stream id)
+    std::vector<PuntoROI> roi;       // ROI polygon in mosaic coordinates
+    std::string etiqueta;            // label used in the live monitor line
+};
+
+static std::vector<CanalColumna> canales_columna (bool es_jetson01) {
+    if (es_jetson01) {
+        return { {0, {{1120, 465}, {1240, 380}, {1450, 485}, {1330, 580}}, "SUDOESTE (555)"},
+                 {1, {{465, 475}, {675, 400}, {775, 480}, {555, 580}}, "SUDESTE (556)"} };
+    }
+    return { {0, {{405, 380}, {585, 270}, {715, 335}, {515, 460}}, "NORESTE (557)"},
+             {1, {{1300, 200}, {1550, 150}, {1650, 240}, {1400, 310}}, "NOROESTE (558)"} };
+}
 
 static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadProbeInfo * info, gpointer u_data) {
     GstBuffer *buf = (GstBuffer *) info->data; GstMapInfo map;
@@ -54,35 +76,38 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
         int pitch = 1920 * 3; int img_width = 1920; int img_height = 1080;
         unsigned long tiempo_actual = (unsigned long)time(NULL);
 
-        // >>> SANADO NATIVO CORREGIDO: Buffer de texto array real [256] para gethostname <<<
         char host[256] = {0};
         gethostname(host, 255); std::string name(host);
         bool es_jetson01 = (name.find("jetson01") != std::string::npos);
 
-        int cam_id_0 = es_jetson01 ? 557 : 557;
-        int cam_id_1 = es_jetson01 ? 558 : 558;
-        
-        std::string log_tag0 = es_jetson01 ? "SUDOESTE (555)" : "NORESTE (557)";
-        std::string log_tag1 = es_jetson01 ? "SUDESTE (556)" : "NOROESTE (558)";
+        // Column channels that exist in this pipeline (only cameras with a certified ROI).
+        std::vector<CanalColumna> canales_todos = canales_columna(es_jetson01);
+        std::vector<const CanalColumna*> canales;
+        for (size_t c = 0; c < canales_todos.size(); ++c) {
+            if (canales_todos[c].indice < g_camera_count) canales.push_back(&canales_todos[c]);
+        }
 
-        std::vector<PuntoROI> roi_actual_0 = es_jetson01 ? std::vector<PuntoROI>{{1120, 465}, {1240, 380}, {1450, 485}, {1330, 580}} : std::vector<PuntoROI>{{405, 380}, {585, 270}, {715, 335}, {515, 460}};
-        std::vector<PuntoROI> roi_actual_1 = es_jetson01 ? std::vector<PuntoROI>{{465, 475}, {675, 400}, {775, 480}, {555, 580}} : std::vector<PuntoROI>{{1300, 200}, {1550, 150}, {1650, 240}, {1400, 310}};
-
-        if (ultimo_envio_columna_cam0 == 0) ultimo_envio_columna_cam0 = tiempo_actual;
-        if (ultimo_envio_columna_cam1 == 0) ultimo_envio_columna_cam1 = tiempo_actual;
+        for (size_t c = 0; c < canales.size(); ++c) {
+            if (ultimo_envio_columna[canales[c]->indice] == 0) ultimo_envio_columna[canales[c]->indice] = tiempo_actual;
+        }
 
         if (tiempo_actual != ultimo_print_segundero) {
             ultimo_print_segundero = tiempo_actual;
-            long r0 = (10 - (long)(tiempo_actual - ultimo_envio_columna_cam0));
-            long r1 = (10 - (long)(tiempo_actual - ultimo_envio_columna_cam1));
-            std::cout << "⏱️  [MONITOR EN VIVO 10s] Próximo envío -> [" << log_tag0 << ": " << (r0 < 0 ? 0 : r0) << "s] | [" << log_tag1 << ": " << (r1 < 0 ? 0 : r1) << "s]" << std::endl;
+            std::cout << "⏱️  [MONITOR EN VIVO 10s] Próximo envío -> ";
+            for (size_t c = 0; c < canales.size(); ++c) {
+                long r = (10 - (long)(tiempo_actual - ultimo_envio_columna[canales[c]->indice]));
+                if (c > 0) std::cout << " | ";
+                std::cout << "[" << canales[c]->etiqueta << ": " << (r < 0 ? 0 : r) << "s]";
+            }
+            std::cout << std::endl;
         }
 
+        // PPE detection runs for every camera, with or without a ROI.
         int idx_f = 0;
         for (NvDsFrameMetaList *l_frame = batch_meta->frame_meta_list; l_frame != NULL; l_frame = l_frame->next) {
             NvDsFrameMeta *frame_meta = (NvDsFrameMeta *) l_frame->data; if (!frame_meta) continue;
-            int camara_id = (frame_meta->source_id == 0) ? (idx_f % 2) : frame_meta->source_id; 
-            int cam_id_operario = (camara_id == 0) ? cam_id_0 : cam_id_1;
+            int camara_index = (frame_meta->source_id == 0) ? (idx_f % g_camera_count) : frame_meta->source_id;
+            int cam_id_operario = telemetry_camera_id(camara_index);
 
             for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL; l_obj = l_obj->next) {
                 NvDsObjectMeta *obj_meta = (NvDsObjectMeta *) l_obj->data;
@@ -93,79 +118,49 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             idx_f++;
         }
 
-        // >>> CANAL 0: Cam 555 / 557 <<<
-        if (tiempo_actual - ultimo_envio_columna_cam0 >= 10) {
-            ultimo_envio_columna_cam0 = tiempo_actual;
-            int rx_min, ry_min, rx_max, ry_max;
+        // Column check, once every 10 seconds per channel.
+        for (size_t c = 0; c < canales.size(); ++c) {
+            const CanalColumna* canal = canales[c];
+            unsigned long &ultimo_envio = ultimo_envio_columna[canal->indice];
+            if (tiempo_actual - ultimo_envio < 10) continue;
+            ultimo_envio = tiempo_actual;
+
             int min_x = 1920, min_y = 1080, max_x = 0, max_y = 0;
-            for (const auto& p : roi_actual_0) {
-                if (p.x < min_x) min_x = p.x; if (p.y < min_y) min_y = p.y;
-                if (p.x > max_x) max_x = p.x; if (p.y > max_y) max_y = p.y;
+            for (const auto& p : canal->roi) {
+                if (p.x < min_x) min_x = p.x;
+                if (p.y < min_y) min_y = p.y;
+                if (p.x > max_x) max_x = p.x;
+                if (p.y > max_y) max_y = p.y;
             }
-            rx_min = min_x; ry_min = min_y; rx_max = max_x; ry_max = max_y;
+            int rx_min = min_x, ry_min = min_y, rx_max = max_x, ry_max = max_y;
 
-            int flag = 30; 
-            if (frame_bgr_data != NULL) {
-                double delta = calcular_cambio_base_columna(0, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
-                if (delta > 0.5 && delta < 25.0) flag = 31; 
-                
-                int mi_codigo_columna = (flag == 31) ? 5 : 6;
-                std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id_0 << " -> " 
-                          << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") 
-                          << " | Delta: " << delta << std::endl;
-
-                char path_c0[512];
-                g_snprintf(path_c0, sizeof(path_c0), "/workspace/techint_epp/events/columna_%d.jpg", cam_id_0);
-                guardar_jpeg_plano(path_c0, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
-                
-                std::ifstream f_img(path_c0, std::ios::binary); std::string base64_real = "";
-                if (f_img.is_open()) {
-                    std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(f_img)), std::istreambuf_iterator<char>()); f_img.close();
-                    base64_real = codificar_base64_probes(reinterpret_cast<const unsigned char*>(buffer.data()), buffer.size());
-                }
-                if (!base64_real.empty()) {
-                    AzureIoTManager::enviar_telemetria_directa(cam_id_0, 999, mi_codigo_columna, base64_real, (flag == 31) ? 95 : 100);
-                }
-            }
-        }
-
-        // >>> CANAL 1: Cam 556 / 558 <<<
-        if (tiempo_actual - ultimo_envio_columna_cam1 >= 10) {
-            ultimo_envio_columna_cam1 = tiempo_actual;
-            int rx_min, ry_min, rx_max, ry_max;
-            int min_x = 1920, min_y = 1080, max_x = 0, max_y = 0;
-            for (const auto& p : roi_actual_1) {
-                if (p.x < min_x) min_x = p.x; if (p.y < min_y) min_y = p.y;
-                if (p.x > max_x) max_x = p.x; if (p.y > max_y) max_y = p.y;
-            }
-            rx_min = min_x; ry_min = min_y; rx_max = max_x; ry_max = max_y;
-
+            int cam_id = telemetry_camera_id(canal->indice);
             int flag = 30;
             if (frame_bgr_data != NULL) {
-                double delta = calcular_cambio_base_columna(1, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
+                double delta = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
                 if (delta > 0.5 && delta < 25.0) flag = 31;
-                
+
                 int mi_codigo_columna = (flag == 31) ? 5 : 6;
-                std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id_1 << " -> " 
-                          << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)") 
+                std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id << " -> "
+                          << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)")
                           << " | Delta: " << delta << std::endl;
 
-                char path_c1[512];
-                g_snprintf(path_c1, sizeof(path_c1), "/workspace/techint_epp/events/columna_%d.jpg", cam_id_1);
-                guardar_jpeg_plano(path_c1, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
-                
-                std::ifstream f_img(path_c1, std::ios::binary); std::string base64_real = "";
+                char path_c[512];
+                g_snprintf(path_c, sizeof(path_c), "/workspace/techint_epp/events/columna_%d.jpg", cam_id);
+                guardar_jpeg_plano(path_c, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
+
+                std::ifstream f_img(path_c, std::ios::binary); std::string base64_real = "";
                 if (f_img.is_open()) {
                     std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(f_img)), std::istreambuf_iterator<char>()); f_img.close();
                     base64_real = codificar_base64_probes(reinterpret_cast<const unsigned char*>(buffer.data()), buffer.size());
                 }
                 if (!base64_real.empty()) {
-                    AzureIoTManager::enviar_telemetria_directa(cam_id_1, 999, mi_codigo_columna, base64_real, (flag == 31) ? 95 : 100);
+                    AzureIoTManager::enviar_telemetria_directa(cam_id, 999, mi_codigo_columna, base64_real, (flag == 31) ? 95 : 100);
                 }
             }
         }
 
-        gst_buffer_unmap(buf, &map); 
+        gst_buffer_unmap(buf, &map);
     }
     return GST_PAD_PROBE_OK;
 }

@@ -1,11 +1,26 @@
 #include <gst/gst.h>
 #include <glib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "env_config.hpp"
 #include "probes.hpp"
 
 static GMainLoop *loop = NULL;
 
-static void cb_rtspsrc_newpad_cam0 (GstElement * rtspsrc, GstPad * pad, gpointer data) {
+// Used when APP_ROOT is not set. Matches the path the Jetson deployment has always used.
+static const char *DEFAULT_APP_ROOT = "/workspace/techint_epp";
+// Placeholder written in the versioned config files; replaced with APP_ROOT at startup.
+static const char *APP_ROOT_TOKEN = "@APP_ROOT@";
+
+static void cb_rtspsrc_newpad (GstElement * rtspsrc, GstPad * pad, gpointer data) {
     GstElement *depay = (GstElement *) data;
     GstPad *sink_pad = gst_element_get_static_pad (depay, "sink");
     if (sink_pad && !gst_pad_is_linked (sink_pad)) {
@@ -17,21 +32,105 @@ static void cb_rtspsrc_newpad_cam0 (GstElement * rtspsrc, GstPad * pad, gpointer
     if (sink_pad) gst_object_unref (sink_pad);
 }
 
-static void cb_rtspsrc_newpad_cam1 (GstElement * rtspsrc, GstPad * pad, gpointer data) {
-    GstElement *depay = (GstElement *) data;
-    GstPad *sink_pad = gst_element_get_static_pad (depay, "sink");
-    if (sink_pad && !gst_pad_is_linked (sink_pad)) {
-        GstCaps *caps = gst_pad_query_caps (pad, NULL);
-        GstStructure *str = gst_caps_get_structure (caps, 0);
-        if (g_strrstr (gst_structure_get_name (str), "rtp")) gst_pad_link (pad, sink_pad);
-        if (caps) gst_caps_unref (caps);
-    }
-    if (sink_pad) gst_object_unref (sink_pad);
+static std::string read_text_file (const std::string &path) {
+    std::ifstream in(path.c_str());
+    if (!in) throw std::runtime_error("cannot read config file " + path);
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return buf.str();
 }
 
-int main (int argc, char *argv[]) {
-    gst_init (&argc, &argv);
-    loop = g_main_loop_new (NULL, FALSE);
+static void write_text_file (const std::string &path, const std::string &content) {
+    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("cannot write generated config " + path);
+    out << content;
+}
+
+// Reads a versioned config and substitutes @APP_ROOT@ with the configured root.
+static std::string resolve_config (const std::string &path, const std::string &app_root) {
+    return envcfg::replace_all(read_text_file(path), APP_ROOT_TOKEN, app_root);
+}
+
+static std::string strip_trailing_slashes (std::string path) {
+    while (path.size() > 1 && path[path.size() - 1] == '/') path.erase(path.size() - 1);
+    return path;
+}
+
+// MODEL_VERSION / ANALYTICS_VERSION are folder names under models/ and analytics/.
+static void require_folder_name (const std::string &key, const std::string &value) {
+    if (value.empty() || value[0] == '.' || value.find('/') != std::string::npos) {
+        throw std::runtime_error(key + " must be a plain folder name such as v1 or v2, got '" + value + "'");
+    }
+}
+
+// Generated config copies live in /tmp/techint_cfg_<pid>/ and are removed when the app exits.
+class GeneratedConfigs {
+public:
+    GeneratedConfigs() : dir_("/tmp/techint_cfg_" + std::to_string((long) getpid())) {
+        mkdir(dir_.c_str(), 0700);  // EEXIST is fine; write_text_file reports real failures
+    }
+    ~GeneratedConfigs() {
+        for (size_t i = 0; i < files_.size(); ++i) std::remove(files_[i].c_str());
+        rmdir(dir_.c_str());
+    }
+    std::string write (const std::string &name, const std::string &content) {
+        std::string path = dir_ + "/" + name;
+        write_text_file(path, content);
+        files_.push_back(path);
+        return path;
+    }
+private:
+    std::string dir_;
+    std::vector<std::string> files_;
+};
+
+static int run_app () {
+    // ---- Settings: real environment > .env > defaults (see src/env_config.hpp) ----
+    std::string env_file = envcfg::env_file_path();
+    envcfg::Config cfg = envcfg::Config::from_file(env_file);
+
+    std::string app_root = strip_trailing_slashes(cfg.get_string("APP_ROOT", DEFAULT_APP_ROOT));
+    std::string model_version = cfg.get_string("MODEL_VERSION", "v2");
+    std::string analytics_version = cfg.get_string("ANALYTICS_VERSION", "v2");
+    require_folder_name("MODEL_VERSION", model_version);
+    require_folder_name("ANALYTICS_VERSION", analytics_version);
+
+    int camera_count = cfg.get_int("CAMERA_COUNT", 2);
+    if (camera_count < 1) throw std::runtime_error("CAMERA_COUNT must be at least 1, got " + std::to_string(camera_count));
+
+    // URLs are never printed: they carry RTSP credentials.
+    std::vector<std::string> camera_urls;
+    for (int i = 1; i <= camera_count; ++i) {
+        camera_urls.push_back(cfg.require_string("CAMERA_" + std::to_string(i) + "_URL"));
+    }
+
+    std::cout << "[CONFIG] APP_ROOT=" << app_root << " MODEL_VERSION=" << model_version
+              << " ANALYTICS_VERSION=" << analytics_version << " CAMERA_COUNT=" << camera_count << std::endl;
+    if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
+
+    // ---- Generated config copies with APP_ROOT substituted ----
+    std::string models_dir = app_root + "/models/" + model_version;
+    std::string analytics_src = app_root + "/analytics/" + analytics_version + "/config_nvdsanalytics.txt";
+
+    std::string analytics_original = resolve_config(analytics_src, app_root);
+    std::set<int> roi_streams = envcfg::roi_stream_ids(analytics_original);
+    std::cout << "[CONFIG] analytics " << analytics_version << ": " << roi_streams.size() << " ROI group(s) for "
+              << camera_count << " camera(s)" << std::endl;
+    for (int i = 0; i < camera_count; ++i) {
+        if (!roi_streams.count(i)) {
+            std::cout << "[CONFIG] CAMERA_" << (i + 1) << " has no ROI group: PPE detection only, column check skipped" << std::endl;
+        }
+    }
+
+    GeneratedConfigs generated;
+    std::string person_cfg  = generated.write("config_infer_person.txt",  resolve_config(models_dir + "/config_infer_person.txt", app_root));
+    std::string cascos_cfg  = generated.write("config_infer_cascos.txt",  resolve_config(models_dir + "/config_infer_cascos.txt", app_root));
+    std::string mangas_cfg  = generated.write("config_infer_mangas.txt",  resolve_config(models_dir + "/config_infer_mangas.txt", app_root));
+    std::string analytics_cfg = generated.write("config_nvdsanalytics.txt",
+                                                envcfg::with_default_roi_groups(analytics_original, camera_count));
+
+    // ---- Pipeline ----
+    g_camera_count = camera_count;
 
     GstElement *pipeline   = gst_pipeline_new ("pipeline-techint-cpp-j01");
     GstElement *streammux  = gst_element_factory_make ("nvstreammux", "streammux");
@@ -46,33 +145,40 @@ int main (int argc, char *argv[]) {
     GstElement *capsfilter = gst_element_factory_make ("capsfilter", "capsfilter");
     GstElement *sink       = gst_element_factory_make ("fakesink", "sink");
 
-    GstElement *src1 = gst_element_factory_make ("rtspsrc", "src1");
-    GstElement *depay1 = gst_element_factory_make ("rtph265depay", "depay1");
-    GstElement *parse1 = gst_element_factory_make ("h265parse", "parse1");
-    GstElement *dec1 = gst_element_factory_make ("nvv4l2decoder", "dec1");
-
-    GstElement *src2 = gst_element_factory_make ("rtspsrc", "src2");
-    GstElement *depay2 = gst_element_factory_make ("rtph265depay", "depay2");
-    GstElement *parse2 = gst_element_factory_make ("h265parse", "parse2");
-    GstElement *dec2 = gst_element_factory_make ("nvv4l2decoder", "dec2");
-
-    if (!pipeline || !streammux || !pgie || !tracker || !sgie1 || !sgie2 || !analytics || !tiler || !osd || !nvvidconv || !capsfilter || !sink ||
-        !src1 || !depay1 || !parse1 || !dec1 || !src2 || !depay2 || !parse2 || !dec2) {
+    if (!pipeline || !streammux || !pgie || !tracker || !sgie1 || !sgie2 || !analytics || !tiler || !osd || !nvvidconv || !capsfilter || !sink) {
         std::cout << "Error creando componentes GStreamer" << std::endl; return -1;
     }
 
-    g_object_set (G_OBJECT (src1), "location", "rtsp://UXSOLUTIONS:ADMUX2025@98.97.148.7:557/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
-    g_object_set (G_OBJECT (src2), "location", "rtsp://UXSOLUTIONS:ADMUX2025@98.97.148.7:558/path/to/stream1", "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
+    // One rtspsrc -> rtph265depay -> h265parse -> nvv4l2decoder chain per camera (element names are 1-based: src1, dec1, ...).
+    std::vector<GstElement *> srcs, depays, parses, decs;
+    for (int i = 1; i <= camera_count; ++i) {
+        std::string n = std::to_string(i);
+        GstElement *src   = gst_element_factory_make ("rtspsrc", ("src" + n).c_str());
+        GstElement *depay = gst_element_factory_make ("rtph265depay", ("depay" + n).c_str());
+        GstElement *parse = gst_element_factory_make ("h265parse", ("parse" + n).c_str());
+        GstElement *dec   = gst_element_factory_make ("nvv4l2decoder", ("dec" + n).c_str());
+        if (!src || !depay || !parse || !dec) {
+            std::cout << "Error creando componentes GStreamer (camera " << i << ")" << std::endl; return -1;
+        }
+        srcs.push_back(src); depays.push_back(depay); parses.push_back(parse); decs.push_back(dec);
+    }
 
-    g_object_set (G_OBJECT (streammux), "width", 1920, "height", 1080, "batch-size", 2, "batched-push-timeout", 40000, "live-source", TRUE, "nvbuf-memory-type", 0, NULL);
-    g_object_set (G_OBJECT (tiler), "rows", 1, "columns", 2, "width", 1920, "height", 1080, NULL);
-    
-    g_object_set (G_OBJECT (pgie), "config-file-path", "/workspace/techint_epp/configs/config_infer_person.txt", "interval", 0, NULL);
-    g_object_set (G_OBJECT (sgie1), "config-file-path", "/workspace/techint_epp/configs/config_infer_cascos.txt", NULL);
-    g_object_set (G_OBJECT (sgie2), "config-file-path", "/workspace/techint_epp/configs/config_infer_mangas.txt", NULL);
-    
-    // >>> SINTONÍA DE HARDWARE CORREGIDA: Seteamos la propiedad legítima nvdsanalytics a config-file <<<
-    g_object_set (G_OBJECT (analytics), "config-file", "/workspace/techint_epp/configs/config_nvdsanalytics.txt", NULL);
+    int tiler_rows = 1, tiler_cols = 1;
+    envcfg::tiler_grid(camera_count, tiler_rows, tiler_cols);
+
+    for (int i = 0; i < camera_count; ++i) {
+        g_object_set (G_OBJECT (srcs[i]), "location", camera_urls[i].c_str(), "latency", 200, "protocols", 4, "drop-on-latency", TRUE, NULL);
+    }
+
+    g_object_set (G_OBJECT (streammux), "width", 1920, "height", 1080, "batch-size", camera_count, "batched-push-timeout", 40000, "live-source", TRUE, "nvbuf-memory-type", 0, NULL);
+    g_object_set (G_OBJECT (tiler), "rows", tiler_rows, "columns", tiler_cols, "width", 1920, "height", 1080, NULL);
+
+    g_object_set (G_OBJECT (pgie), "config-file-path", person_cfg.c_str(), "interval", 0, NULL);
+    g_object_set (G_OBJECT (sgie1), "config-file-path", cascos_cfg.c_str(), NULL);
+    g_object_set (G_OBJECT (sgie2), "config-file-path", mangas_cfg.c_str(), NULL);
+
+    // nvdsanalytics takes its settings through the "config-file" property.
+    g_object_set (G_OBJECT (analytics), "config-file", analytics_cfg.c_str(), NULL);
 
     g_object_set (G_OBJECT (tracker),
         "ll-lib-file", "/opt/nvidia/deepstream/deepstream/lib/libnvds_nvmultiobjecttracker.so",
@@ -80,33 +186,31 @@ int main (int argc, char *argv[]) {
         "tracker-width", 640, "tracker-height", 384, NULL);
 
     g_object_set (G_OBJECT (nvvidconv), "nvbuf-memory-type", 0, "compute-hw", 1, NULL);
-    g_object_set (G_OBJECT (sink), "sync", FALSE, NULL); 
+    g_object_set (G_OBJECT (sink), "sync", FALSE, NULL);
 
     GstCaps *caps = gst_caps_from_string("video/x-raw, format=(string)BGR");
     g_object_set (G_OBJECT (capsfilter), "caps", caps, NULL); gst_caps_unref (caps);
 
-    gst_bin_add_many (GST_BIN (pipeline), src1, depay1, parse1, dec1, src2, depay2, parse2, dec2, 
-                      streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
-    
-    g_signal_connect (G_OBJECT (src1), "pad-added", G_CALLBACK (cb_rtspsrc_newpad_cam0), depay1);
-    g_signal_connect (G_OBJECT (src2), "pad-added", G_CALLBACK (cb_rtspsrc_newpad_cam1), depay2);
+    gst_bin_add_many (GST_BIN (pipeline), streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
+    for (int i = 0; i < camera_count; ++i) {
+        gst_bin_add_many (GST_BIN (pipeline), srcs[i], depays[i], parses[i], decs[i], NULL);
+        g_signal_connect (G_OBJECT (srcs[i]), "pad-added", G_CALLBACK (cb_rtspsrc_newpad), depays[i]);
+        gst_element_link_many (depays[i], parses[i], decs[i], NULL);
+    }
 
-    gst_element_link_many (depay1, parse1, dec1, NULL);
-    gst_element_link_many (depay2, parse2, dec2, NULL);
-
-    GstPad *mux_sink_pad0 = gst_element_request_pad_simple (streammux, "sink_0");
-    GstPad *dec_src_pad1  = gst_element_get_static_pad (dec1, "src");
-    gst_pad_link (dec_src_pad1, mux_sink_pad0);
-    if (mux_sink_pad0) gst_object_unref (mux_sink_pad0); if (dec_src_pad1) gst_object_unref (dec_src_pad1);
-
-    GstPad *mux_sink_pad1 = gst_element_request_pad_simple (streammux, "sink_1");
-    GstPad *dec_src_pad2  = gst_element_get_static_pad (dec2, "src");
-    gst_pad_link (dec_src_pad2, mux_sink_pad1);
-    if (mux_sink_pad1) gst_object_unref (mux_sink_pad1); if (dec_src_pad2) gst_object_unref (dec_src_pad2);
+    // Each decoder feeds its own streammux request pad: sink_0 .. sink_{N-1}.
+    for (int i = 0; i < camera_count; ++i) {
+        std::string pad_name = "sink_" + std::to_string(i);
+        GstPad *mux_sink_pad = gst_element_request_pad_simple (streammux, pad_name.c_str());
+        GstPad *dec_src_pad  = gst_element_get_static_pad (decs[i], "src");
+        gst_pad_link (dec_src_pad, mux_sink_pad);
+        if (mux_sink_pad) gst_object_unref (mux_sink_pad);
+        if (dec_src_pad) gst_object_unref (dec_src_pad);
+    }
 
     gst_element_link_many (streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
 
-    // Mantenemos la intercepción de auditoría al final del capsfilter para capturar la imagen con las marcas analíticas ya inyectadas
+    // Probe at the end of the chain: it sees the tiled frame with the analytics overlays already drawn.
     GstPad *conv_src_pad_final = gst_element_get_static_pad (capsfilter, "src");
     gst_pad_add_probe (conv_src_pad_final, GST_PAD_PROBE_TYPE_BUFFER, analytics_src_pad_buffer_probe, NULL, NULL);
     if (conv_src_pad_final) gst_object_unref (conv_src_pad_final);
@@ -116,6 +220,19 @@ int main (int argc, char *argv[]) {
     g_main_loop_run (loop);
 
     gst_element_set_state (pipeline, GST_STATE_NULL);
-    gst_object_unref (GST_OBJECT (pipeline)); g_main_loop_unref (loop);
-    return 0;
+    gst_object_unref (GST_OBJECT (pipeline));
+    return 0;  // GeneratedConfigs removes the temporary config copies here
+}
+
+int main (int argc, char *argv[]) {
+    gst_init (&argc, &argv);
+    loop = g_main_loop_new (NULL, FALSE);
+    int rc = -1;
+    try {
+        rc = run_app();
+    } catch (const std::exception &e) {
+        std::cerr << "[FATAL] " << e.what() << std::endl;
+    }
+    g_main_loop_unref (loop);
+    return rc;
 }
