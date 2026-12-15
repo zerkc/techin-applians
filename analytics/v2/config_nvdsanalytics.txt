@@ -1,0 +1,25 @@
+[property]
+enable=1
+config-width=1920
+config-height=1080
+osd-mode=2
+display-roi-config=1
+
+[roi-filtering-stream-0]
+enable=1
+# ROI Histórico Oficial Cámara 555 (Planchado y cerrado en herradura exacta sobre la tapa gris)
+roi-columna=405;380;330;470;460;535;260;660
+#roi-columna=150;580;330;270;715;335;515;460
+inverse=0
+class-id=0
+
+[roi-filtering-stream-1]
+enable=1
+# ROI Histórico Oficial Cámara 556 (Espejo alineado plano)
+roi-columna=1300;200;1550;150;1650;240;1400;310 
+#roi-columna=1450;250;1550;185;1750;245;1660;335 
+inverse=0
+class-id=0
+
+
+
