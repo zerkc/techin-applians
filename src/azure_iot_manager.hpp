@@ -12,9 +12,17 @@
 #include <iomanip>
 #include <unistd.h>
 #include <cstring>
+#include "azure_settings.hpp"
 
 class AzureIoTManager {
 private:
+    // Settings are injected once at startup by main (see AzureIoTManager::configure).
+    // Until complete settings are configured, enviar_telemetria_directa does nothing.
+    static AzureSettings& settings() {
+        static AzureSettings current;
+        return current;
+    }
+
     static std::string codificar_base64_texto(const std::string& entrada) {
         static const char matriz[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         std::string salida; int val = 0, valb = -6;
@@ -72,13 +80,20 @@ private:
     }
 
 public:
+    // Replaces the Azure settings. Passing incomplete settings disables telemetry.
+    static void configure(const AzureSettings& value) { settings() = value; }
+
+    static bool enabled() { return settings().enabled(); }
+
     static void enviar_telemetria_directa(int camara_id, uint64_t object_id, int frame_num, const std::string& base64_imagen, int porcentaje_confianza) {
-        const std::string HOSTNAME   = "iothub-techint-premiun.azure-devices.net";
-        const std::string DEVICE_ID  = "jetson01";
-        const std::string PRIMARY_KEY = "VqFl5rahUnZO3YOuEzRC84Ixxj/RjswXcAIoTG8TCZA=";
+        if (!enabled()) return;
+        const AzureSettings& cfg = settings();
+        const std::string& HOSTNAME = cfg.hostname;
+        const std::string& DEVICE_ID = cfg.device_id;
+        const std::string& DEVICE_KEY = cfg.device_key;
 
         if (base64_imagen.empty()) return;
-        std::string token_sas_dinamico = generar_sas_token(HOSTNAME, DEVICE_ID, PRIMARY_KEY);
+        std::string token_sas_dinamico = generar_sas_token(HOSTNAME, DEVICE_ID, DEVICE_KEY);
 
         // >>> DICTIONARY OFICIAL SIDERCA INMUTABLE EN LA RAIZ DEL PAYLOAD <<<
         std::string tipo_evento_validado = "Auditoria de EPP Activa";

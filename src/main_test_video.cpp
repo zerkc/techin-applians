@@ -2,6 +2,9 @@
 #include <glib.h>
 #include <iostream>
 #include "probes.hpp"
+#include "env_config.hpp"
+#include "azure_settings.hpp"
+#include "azure_iot_manager.hpp"
 
 static GMainLoop *loop = NULL;
 
@@ -16,6 +19,13 @@ int main (int argc, char *argv[]) {
         return -1;
     }
     std::string video_path = argv[1];
+
+    // Same Azure settings as the main application: real environment > .env. Missing settings disable telemetry.
+    AzureSettings azure = AzureSettings::from_config(envcfg::Config::from_file(envcfg::env_file_path()));
+    AzureIoTManager::configure(azure);
+    if (!azure.enabled()) {
+        std::cout << "[CONFIG] Azure disabled: set AZURE_IOTHUB_HOSTNAME, AZURE_DEVICE_ID and AZURE_DEVICE_KEY" << std::endl;
+    }
 
     gst_init (&argc, &argv);
     loop = g_main_loop_new (NULL, FALSE);

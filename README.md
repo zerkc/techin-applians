@@ -67,12 +67,35 @@ Copy `.env.example` to `.env` and fill in your values. `.env` is gitignored.
 - The tiler grid is `cols = ceil(sqrt(CAMERA_COUNT))`, `rows = ceil(CAMERA_COUNT / cols)`. Two cameras
   give 1x2, the layout used so far. The output stays 1920x1080.
 
+### Azure IoT Hub (optional)
+
+Telemetry is sent to Azure IoT Hub only when all three variables are set to non-empty values:
+
+| Variable | Meaning |
+|---|---|
+| `AZURE_IOTHUB_HOSTNAME` | Host name of the IoT Hub, for example `YOUR-HUB.azure-devices.net`. |
+| `AZURE_DEVICE_ID` | Device identity registered in the hub. |
+| `AZURE_DEVICE_KEY` | Base64 primary or secondary key of that device. |
+
+- If any of the three is missing or empty, Azure sending is **disabled**. The application logs one line,
+  `[CONFIG] Azure disabled: set AZURE_IOTHUB_HOSTNAME, AZURE_DEVICE_ID and AZURE_DEVICE_KEY`, and keeps running.
+  It never stops because of missing Azure settings.
+- The device key is never printed to the log.
+- The values follow the same precedence as the other settings: a real environment variable wins over `.env`.
+
+> **Security warning: rotate the previous device key.**
+> The Azure device key that used to be hardcoded in `src/azure_iot_manager.hpp` was committed to git and
+> remains in the repository history, so anyone with read access to the repository can still see it.
+> Rotate (regenerate) that device's primary key in the Azure portal and put the new key only in `.env` or the
+> environment on the device. Do not paste keys into commits, issues, or documentation.
+
 ### Verification
 
-Configuration parsing has a host-side test with no DeepStream dependency:
+Configuration parsing and the Azure settings rule have host-side tests with no DeepStream dependency:
 
 ```sh
 g++ -std=c++17 -Wall -Wextra -o /tmp/test_env_config tests/test_env_config.cpp && /tmp/test_env_config
+g++ -std=c++17 -Wall -Wextra -o /tmp/test_azure_settings tests/test_azure_settings.cpp && /tmp/test_azure_settings
 ```
 
 The DeepStream application itself builds and runs only on the Jetson target (DeepStream 7.0 container).

@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 #include "env_config.hpp"
+#include "azure_settings.hpp"
+#include "azure_iot_manager.hpp"
 #include "probes.hpp"
 
 static GMainLoop *loop = NULL;
@@ -107,6 +109,14 @@ static int run_app () {
     std::cout << "[CONFIG] APP_ROOT=" << app_root << " MODEL_VERSION=" << model_version
               << " ANALYTICS_VERSION=" << analytics_version << " CAMERA_COUNT=" << camera_count << std::endl;
     if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
+
+    // Azure IoT Hub is optional: missing or empty settings disable telemetry and never stop the app.
+    // The key is never printed.
+    AzureSettings azure = AzureSettings::from_config(cfg);
+    AzureIoTManager::configure(azure);
+    if (!azure.enabled()) {
+        std::cout << "[CONFIG] Azure disabled: set AZURE_IOTHUB_HOSTNAME, AZURE_DEVICE_ID and AZURE_DEVICE_KEY" << std::endl;
+    }
 
     // ---- Generated config copies with APP_ROOT substituted ----
     std::string models_dir = app_root + "/models/" + model_version;
