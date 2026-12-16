@@ -43,8 +43,9 @@ static std::string codificar_base64_probes(const unsigned char* data, size_t inp
 // Number of cameras in the running pipeline (CAMERA_COUNT). main() sets it before PLAYING.
 static int g_camera_count = 2;
 
-// Telemetry id for the camera at source index `index` (0-based). Cameras 0 and 1 keep the ids used so far.
-static int telemetry_camera_id (int index) { return 557 + index; }
+// Telemetry id for the camera at source index `index` (0-based). Same mapping as master / hardware_detector.hpp:
+// Jetson 01 -> 555, 556; any other host -> 557, 558.
+static int telemetry_camera_id (int index, bool es_jetson01) { return (es_jetson01 ? 555 : 557) + index; }
 
 static unsigned long ultimo_envio_columna[2] = {0, 0};
 static unsigned long ultimo_print_segundero = 0;
@@ -107,7 +108,7 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
         for (NvDsFrameMetaList *l_frame = batch_meta->frame_meta_list; l_frame != NULL; l_frame = l_frame->next) {
             NvDsFrameMeta *frame_meta = (NvDsFrameMeta *) l_frame->data; if (!frame_meta) continue;
             int camara_index = (frame_meta->source_id == 0) ? (idx_f % g_camera_count) : frame_meta->source_id;
-            int cam_id_operario = telemetry_camera_id(camara_index);
+            int cam_id_operario = telemetry_camera_id(camara_index, es_jetson01);
 
             for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL; l_obj = l_obj->next) {
                 NvDsObjectMeta *obj_meta = (NvDsObjectMeta *) l_obj->data;
@@ -134,7 +135,7 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             }
             int rx_min = min_x, ry_min = min_y, rx_max = max_x, ry_max = max_y;
 
-            int cam_id = telemetry_camera_id(canal->indice);
+            int cam_id = telemetry_camera_id(canal->indice, es_jetson01);
             int flag = 30;
             if (frame_bgr_data != NULL) {
                 double delta = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
