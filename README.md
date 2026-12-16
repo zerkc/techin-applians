@@ -130,6 +130,23 @@ Bench mode is `BENCH=1`. The real environment wins over `.env`, as with the othe
 
 `make bench TEGRASTATS=1` also records `tegrastats --interval 1000` into `build/tegrastats.log`. It starts only when the `tegrastats` command exists and stops when the app exits.
 
+### `make bench-nobgr` (experiment)
+
+`make bench-nobgr` runs the same bench with `BENCH_NOBGR=1`. It is a throughput experiment, not a detection run:
+
+- Removed from the pipeline: the tiler (`nvmultistreamtiler`), OSD (`nvdsosd`), the BGR conversion (`nvvideoconvert` and its capsfilter). The analytics output goes straight to a `fakesink`.
+- OFF: the final probe, so the detection rules, the column check and event snapshots do not run.
+- Kept: the per-camera `in` and `out` counters and the 1 s report line.
+- `probe_ms` reads `0.0` in this mode, because the timed final probe is not attached.
+
+To compare with the normal bench:
+
+1. Run `make bench`, then `make bench-nobgr`, for at least 60 s each.
+2. Use the same cameras and the same time of day, since scene load changes the numbers.
+3. Compare the average `in` and `out` per camera across each run, and count the `WARN` lines in each run.
+
+If `out` stays close to `in` only in the NOBGR run, the removed tiler/OSD/BGR path is part of the drops. The result says nothing about detection quality.
+
 Caveats:
 
 - With live RTSP the FPS is capped by the camera rate (25 fps here). The bench shows backpressure, meaning how well the pipeline keeps up with the cameras. It does not show maximum capacity. Measuring maximum capacity needs file input.

@@ -11,6 +11,7 @@
 #   make -f Makefile.refine run-bg       Build and run in background (log: events/refined_output.log)
 #   make -f Makefile.refine logs         Follow the background log
 #   make -f Makefile.refine bench        Build and run with BENCH=1 (per-camera FPS, Azure off); TEGRASTATS=1 also logs tegrastats
+#   make -f Makefile.refine bench-nobgr  Same as bench plus BENCH_NOBGR=1: no tiler/OSD/BGR, detections off (experiment)
 #   make -f Makefile.refine stop         Stop the background run
 #   make -f Makefile.refine check-env    Check DeepStream and configs are present
 #   make -f Makefile.refine clean-refined
@@ -50,7 +51,7 @@ LDFLAGS := -Wl,-rpath,$(DS_LIBDIR) -Wl,-rpath,$(CUDA_ROOT)/lib64
 export LD_LIBRARY_PATH := $(DS_LIBDIR):$(CUDA_ROOT)/lib64:$(LD_LIBRARY_PATH)
 
 .DEFAULT_GOAL := refined
-.PHONY: refined run run-bg bench logs stop check-env clean-refined refine-help
+.PHONY: refined run run-bg bench bench-nobgr logs stop check-env clean-refined refine-help
 
 refined: $(REFINED_BIN)
 
@@ -78,7 +79,8 @@ run-bg: refined check-env
 
 # Benchmark: BENCH=1 prints per-camera in/out FPS and probe_ms once per second (Azure is not configured).
 # TEGRASTATS=1 also records tegrastats into build/tegrastats.log when the command exists; stopped when the app exits.
-bench: refined check-env
+# bench-nobgr shares this recipe with BENCH_ENV set per target: BENCH_NOBGR=1 removes tiler, OSD and BGR (experiment, detections off).
+bench bench-nobgr: refined check-env
 	@if [ "$(TEGRASTATS)" = "1" ]; then \
 	  if command -v tegrastats >/dev/null 2>&1; then \
 	    mkdir -p build; tegrastats --interval 1000 > build/tegrastats.log 2>&1 & \
@@ -88,7 +90,10 @@ bench: refined check-env
 	    echo "TEGRASTATS=1 ignored: tegrastats not found on this host"; \
 	  fi; \
 	fi; \
-	BENCH=1 ./$(REFINED_BIN)
+	$(BENCH_ENV) ./$(REFINED_BIN)
+
+bench: BENCH_ENV := BENCH=1
+bench-nobgr: BENCH_ENV := BENCH=1 BENCH_NOBGR=1
 
 logs:
 	tail -f $(LOG_FILE)
@@ -105,6 +110,7 @@ refine-help:
 	@echo "  run            Build and run in foreground (Ctrl+C to stop)"
 	@echo "  run-bg         Build and run in background, logging to $(LOG_FILE)"
 	@echo "  bench          Build and run with BENCH=1 (per-camera FPS, Azure off); TEGRASTATS=1 also logs tegrastats"
+	@echo "  bench-nobgr    Same as bench plus BENCH_NOBGR=1 (experiment: no tiler/OSD/BGR, detections off)"
 	@echo "  logs / stop    Follow the log / kill the background run"
 	@echo "Variables: DS_ROOT=$(DS_ROOT) CUDA_ROOT=$(CUDA_ROOT) CXX=$(CXX) CXXSTD=$(CXXSTD)"
 

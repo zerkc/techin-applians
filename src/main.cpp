@@ -159,8 +159,12 @@ static int run_app () {
     if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
 
     // BENCH=1 (real env > .env): Azure is never configured, so telemetry stays off, and FPS is printed every second.
-    bool bench = cfg.get_string("BENCH", "") == "1";
-    if (bench) {
+    // BENCH_NOBGR=1 is an experiment that implies bench mode: tiler, OSD and BGR conversion are removed from the pipeline.
+    bool nobgr = cfg.get_string("BENCH_NOBGR", "") == "1";
+    bool bench = nobgr || cfg.get_string("BENCH", "") == "1";
+    if (nobgr) {
+        std::cout << "[BENCH] NOBGR experiment: no tiler/OSD/BGR, detection rules and column check are OFF (measures raw pipeline throughput)" << std::endl;
+    } else if (bench) {
         std::cout << "[BENCH] mode on: Azure disabled, live per-camera FPS every second" << std::endl;
     } else {
         // Azure IoT Hub is optional: missing or empty settings disable telemetry and never stop the app.
@@ -255,7 +259,13 @@ static int run_app () {
     GstCaps *caps = gst_caps_from_string("video/x-raw, format=(string)BGR");
     g_object_set (G_OBJECT (capsfilter), "caps", caps, NULL); gst_caps_unref (caps);
 
-    gst_bin_add_many (GST_BIN (pipeline), streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
+    if (nobgr) {
+        // NOBGR: tiler, OSD, BGR converter and capsfilter are not part of the pipeline, so release them here.
+        gst_object_unref (tiler); gst_object_unref (osd); gst_object_unref (nvvidconv); gst_object_unref (capsfilter);
+        gst_bin_add_many (GST_BIN (pipeline), streammux, pgie, tracker, sgie1, sgie2, analytics, sink, NULL);
+    } else {
+        gst_bin_add_many (GST_BIN (pipeline), streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
+    }
     for (int i = 0; i < camera_count; ++i) {
         gst_bin_add_many (GST_BIN (pipeline), srcs[i], depays[i], parses[i], decs[i], NULL);
         g_signal_connect (G_OBJECT (srcs[i]), "pad-added", G_CALLBACK (cb_rtspsrc_newpad), depays[i]);
@@ -287,14 +297,19 @@ static int run_app () {
         if (analytics_src_pad) gst_object_unref (analytics_src_pad);
     }
 
-    gst_element_link_many (streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
+    if (nobgr) {
+        gst_element_link_many (streammux, pgie, tracker, sgie1, sgie2, analytics, sink, NULL);
+        // No final probe in NOBGR mode: it reads BGR frames from the capsfilter, which is not in the pipeline. probe_ms stays 0.0.
+    } else {
+        gst_element_link_many (streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
 
-    // Probe at the end of the chain: it sees the tiled frame with the analytics overlays already drawn.
-    GstPadProbeCallback final_probe = analytics_src_pad_buffer_probe;
-    if (bench) final_probe = bench_timed_final_probe;
-    GstPad *conv_src_pad_final = gst_element_get_static_pad (capsfilter, "src");
-    gst_pad_add_probe (conv_src_pad_final, GST_PAD_PROBE_TYPE_BUFFER, final_probe, NULL, NULL);
-    if (conv_src_pad_final) gst_object_unref (conv_src_pad_final);
+        // Probe at the end of the chain: it sees the tiled frame with the analytics overlays already drawn.
+        GstPadProbeCallback final_probe = analytics_src_pad_buffer_probe;
+        if (bench) final_probe = bench_timed_final_probe;
+        GstPad *conv_src_pad_final = gst_element_get_static_pad (capsfilter, "src");
+        gst_pad_add_probe (conv_src_pad_final, GST_PAD_PROBE_TYPE_BUFFER, final_probe, NULL, NULL);
+        if (conv_src_pad_final) gst_object_unref (conv_src_pad_final);
+    }
 
     if (bench) {
         g_bench_last_report = std::chrono::steady_clock::now();
