@@ -110,11 +110,13 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             int camara_index = (frame_meta->source_id == 0) ? (idx_f % g_camera_count) : frame_meta->source_id;
             int cam_id_operario = telemetry_camera_id(camara_index, es_jetson01);
 
-            for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL; l_obj = l_obj->next) {
-                NvDsObjectMeta *obj_meta = (NvDsObjectMeta *) l_obj->data;
-                if (obj_meta) {
-                    evaluar_detecciones_gabinete(cam_id_operario, frame_meta, frame_bgr_data, img_width, img_height, pitch);
-                }
+            // Evaluate the whole frame once, and only when it has at least one object.
+            bool frame_has_object = false;
+            for (NvDsObjectMetaList *l_obj = frame_meta->obj_meta_list; l_obj != NULL && !frame_has_object; l_obj = l_obj->next) {
+                frame_has_object = ((NvDsObjectMeta *) l_obj->data != NULL);
+            }
+            if (frame_has_object) {
+                evaluar_detecciones_gabinete(cam_id_operario, frame_meta, frame_bgr_data, img_width, img_height, pitch);
             }
             idx_f++;
         }
