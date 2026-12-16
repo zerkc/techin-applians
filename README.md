@@ -110,3 +110,25 @@ Build it there with `make` (the default target produces `bin/techint_app_refined
   changes the tile positions, so the column check for cameras 0 and 1 may no longer match the
   scene when `CAMERA_COUNT` is greater than 2.
 - Event snapshots are written to `/workspace/techint_epp/events/`. This path is not yet driven by `APP_ROOT`.
+
+## Benchmark (make bench)
+
+`make bench` builds `bin/techint_app_refined`, runs the real RTSP pipeline with `BENCH=1`, and prints one line per second:
+
+```
+[BENCH] cam1 in=25.0 out=24.8 | cam2 in=25.0 out=14.2 WARN | probe_ms=11.2
+```
+
+- `in`: frames per second that enter the pipeline from each camera, counted at the decoder output (before the streammux).
+- `out`: frames per second that leave the analytics stage for each camera, counted before the tiler.
+- `WARN`: in that one-second window, `out` was below 90% of `in`, so that camera is falling behind.
+- `probe_ms`: average time, in milliseconds, spent in the final output probe (`analytics_src_pad_buffer_probe`, including its JPEG and telemetry work) during that window.
+
+Bench mode is `BENCH=1`. The real environment wins over `.env`, as with the other settings. In bench mode Azure is never configured, so no telemetry is sent, and the normal run is unchanged. Running the binary with `BENCH=1` directly has the same effect.
+
+`make bench TEGRASTATS=1` also records `tegrastats --interval 1000` into `build/tegrastats.log`. It starts only when the `tegrastats` command exists and stops when the app exits.
+
+Caveats:
+
+- With live RTSP the FPS is capped by the camera rate (25 fps here). The bench shows backpressure, meaning how well the pipeline keeps up with the cameras. It does not show maximum capacity. Measuring maximum capacity needs file input.
+- Build and run inside the DeepStream container on the Jetson. The application does not compile on macOS, so `make -n bench` is only a dry run there.

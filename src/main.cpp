@@ -2,8 +2,10 @@
 #include <glib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -14,6 +16,7 @@
 #include "azure_settings.hpp"
 #include "azure_iot_manager.hpp"
 #include "probes.hpp"
+#include "fps_meter.hpp"
 
 static GMainLoop *loop = NULL;
 
@@ -86,6 +89,51 @@ private:
     std::vector<std::string> files_;
 };
 
+// ---- Bench mode (BENCH=1, see make bench) ----
+// The hooks below are connected only when bench is on, so a normal run has no extra probes.
+static fpsmeter::FpsMeter *g_bench_meter = NULL;
+static std::chrono::steady_clock::time_point g_bench_last_report;
+
+// Input count: one buffer per decoder src pad, before the streammux. user_data is the 0-based camera index.
+static GstPadProbeReturn bench_decoder_probe (GstPad *pad, GstPadProbeInfo *info, gpointer user_data) {
+    (void) pad; (void) info;
+    g_bench_meter->tick_in(GPOINTER_TO_INT(user_data));
+    return GST_PAD_PROBE_OK;
+}
+
+// Output count: one count per frame on the analytics src pad, before the tiler (source_id is only reliable here).
+static GstPadProbeReturn bench_analytics_probe (GstPad *pad, GstPadProbeInfo *info, gpointer user_data) {
+    (void) pad; (void) user_data;
+    GstBuffer *buf = GST_PAD_PROBE_INFO_BUFFER (info);
+    NvDsBatchMeta *batch_meta = buf ? gst_buffer_get_nvds_batch_meta (buf) : NULL;
+    if (batch_meta) {
+        for (NvDsFrameMetaList *l_frame = batch_meta->frame_meta_list; l_frame != NULL; l_frame = l_frame->next) {
+            NvDsFrameMeta *frame_meta = (NvDsFrameMeta *) l_frame->data;
+            if (frame_meta) g_bench_meter->tick_out(static_cast<int>(frame_meta->source_id));
+        }
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// Same as analytics_src_pad_buffer_probe, plus the time it took. Connected instead of it only in bench mode.
+static GstPadProbeReturn bench_timed_final_probe (GstPad *pad, GstPadProbeInfo *info, gpointer user_data) {
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    GstPadProbeReturn rc = analytics_src_pad_buffer_probe (pad, info, user_data);
+    std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
+    g_bench_meter->add_probe_ns (std::chrono::duration_cast<std::chrono::nanoseconds> (t1 - t0).count());
+    return rc;
+}
+
+// Runs on the main loop once per second. Uses the real time since the previous report, not the nominal 1 s.
+static gboolean bench_report_tick (gpointer user_data) {
+    (void) user_data;
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    double elapsed = std::chrono::duration<double> (now - g_bench_last_report).count();
+    g_bench_last_report = now;
+    std::cout << g_bench_meter->report(elapsed) << std::endl;
+    return TRUE;
+}
+
 static int run_app () {
     // ---- Settings: real environment > .env > defaults (see src/env_config.hpp) ----
     std::string env_file = envcfg::env_file_path();
@@ -110,12 +158,18 @@ static int run_app () {
               << " ANALYTICS_VERSION=" << analytics_version << " CAMERA_COUNT=" << camera_count << std::endl;
     if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
 
-    // Azure IoT Hub is optional: missing or empty settings disable telemetry and never stop the app.
-    // The key is never printed.
-    AzureSettings azure = AzureSettings::from_config(cfg);
-    AzureIoTManager::configure(azure);
-    if (!azure.enabled()) {
-        std::cout << "[CONFIG] Azure disabled: set AZURE_IOTHUB_HOSTNAME, AZURE_DEVICE_ID and AZURE_DEVICE_KEY" << std::endl;
+    // BENCH=1 (real env > .env): Azure is never configured, so telemetry stays off, and FPS is printed every second.
+    bool bench = cfg.get_string("BENCH", "") == "1";
+    if (bench) {
+        std::cout << "[BENCH] mode on: Azure disabled, live per-camera FPS every second" << std::endl;
+    } else {
+        // Azure IoT Hub is optional: missing or empty settings disable telemetry and never stop the app.
+        // The key is never printed.
+        AzureSettings azure = AzureSettings::from_config(cfg);
+        AzureIoTManager::configure(azure);
+        if (!azure.enabled()) {
+            std::cout << "[CONFIG] Azure disabled: set AZURE_IOTHUB_HOSTNAME, AZURE_DEVICE_ID and AZURE_DEVICE_KEY" << std::endl;
+        }
     }
 
     // ---- Generated config copies with APP_ROOT substituted ----
@@ -218,13 +272,34 @@ static int run_app () {
         if (dec_src_pad) gst_object_unref (dec_src_pad);
     }
 
+    // Bench probes (BENCH=1 only): input per decoder pad, output per frame before the tiler.
+    std::unique_ptr<fpsmeter::FpsMeter> bench_meter;
+    if (bench) {
+        bench_meter.reset(new fpsmeter::FpsMeter(camera_count));
+        g_bench_meter = bench_meter.get();
+        for (int i = 0; i < camera_count; ++i) {
+            GstPad *dec_src_pad = gst_element_get_static_pad (decs[i], "src");
+            gst_pad_add_probe (dec_src_pad, GST_PAD_PROBE_TYPE_BUFFER, bench_decoder_probe, GINT_TO_POINTER (i), NULL);
+            if (dec_src_pad) gst_object_unref (dec_src_pad);
+        }
+        GstPad *analytics_src_pad = gst_element_get_static_pad (analytics, "src");
+        gst_pad_add_probe (analytics_src_pad, GST_PAD_PROBE_TYPE_BUFFER, bench_analytics_probe, NULL, NULL);
+        if (analytics_src_pad) gst_object_unref (analytics_src_pad);
+    }
+
     gst_element_link_many (streammux, pgie, tracker, sgie1, sgie2, analytics, tiler, osd, nvvidconv, capsfilter, sink, NULL);
 
     // Probe at the end of the chain: it sees the tiled frame with the analytics overlays already drawn.
+    GstPadProbeCallback final_probe = analytics_src_pad_buffer_probe;
+    if (bench) final_probe = bench_timed_final_probe;
     GstPad *conv_src_pad_final = gst_element_get_static_pad (capsfilter, "src");
-    gst_pad_add_probe (conv_src_pad_final, GST_PAD_PROBE_TYPE_BUFFER, analytics_src_pad_buffer_probe, NULL, NULL);
+    gst_pad_add_probe (conv_src_pad_final, GST_PAD_PROBE_TYPE_BUFFER, final_probe, NULL, NULL);
     if (conv_src_pad_final) gst_object_unref (conv_src_pad_final);
 
+    if (bench) {
+        g_bench_last_report = std::chrono::steady_clock::now();
+        g_timeout_add_seconds (1, bench_report_tick, NULL);
+    }
     std::cout << ">>> [PIPELINE CONSAGRADO] Módulo nvdsanalytics encendido de par en par. Inicializando..." << std::endl;
     gst_element_set_state (pipeline, GST_STATE_PLAYING);
     g_main_loop_run (loop);
