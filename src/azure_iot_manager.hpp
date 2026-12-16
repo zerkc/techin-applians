@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <cstring>
 #include "azure_settings.hpp"
+#include "send_cooldown.hpp"
 
 class AzureIoTManager {
 private:
@@ -21,6 +22,12 @@ private:
     static AzureSettings& settings() {
         static AzureSettings current;
         return current;
+    }
+
+    // Anti-saturation filter shared by every telemetry send (max 1 send per key per 10 s).
+    static SendCooldown& cooldown() {
+        static SendCooldown instance;
+        return instance;
     }
 
     static std::string codificar_base64_texto(const std::string& entrada) {
@@ -93,6 +100,16 @@ public:
         const std::string& DEVICE_KEY = cfg.device_key;
 
         if (base64_imagen.empty()) return;
+
+        // Anti-saturation: at most 1 send every 10 s for the same camera/tracker/event key.
+        if (!cooldown().allow_now(camara_id, object_id, frame_num)) return;
+
+        // Azure IoT Hub rejects messages above 256 KB; warn before sending.
+        if (payload_too_large(base64_imagen.size())) {
+            std::cout << "  ⚠️ [AZURE CLOUD] -> Image too large (" << (base64_imagen.size() / 1024)
+                      << " KB). Azure rejects >256 KB. Reduce resolution or JPEG quality." << std::endl;
+        }
+
         std::string token_sas_dinamico = generar_sas_token(HOSTNAME, DEVICE_ID, DEVICE_KEY);
 
         // >>> DICTIONARY OFICIAL SIDERCA INMUTABLE EN LA RAIZ DEL PAYLOAD <<<

@@ -82,6 +82,8 @@ Telemetry is sent to Azure IoT Hub only when all three variables are set to non-
   It never stops because of missing Azure settings.
 - The device key is never printed to the log.
 - The values follow the same precedence as the other settings: a real environment variable wins over `.env`.
+- Telemetry is rate-limited to 1 send per 10 s per camera/tracker/event key (camera, object ID and frame number). Repeats inside the window are dropped.
+- A warning is logged when a base64 image is above 240 KB, because Azure IoT Hub rejects messages over 256 KB.
 
 > **Security warning: rotate the previous device key.**
 > The Azure device key that used to be hardcoded in `src/azure_iot_manager.hpp` was committed to git and
