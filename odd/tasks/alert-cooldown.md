@@ -52,7 +52,7 @@ Active build only: `src/main.cpp` and the headers it includes. Backup folders, `
 - Jetson (user): `make run` with `ALERT_COOLDOWN_SECONDS=20`, confirm repeated alerts are blocked and logged.
 
 ## Commits
-- pending
+- 214dc6b feat: add ALERT_COOLDOWN_SECONDS (T1-T5 code; T2-T4 pending Jetson build)
 
 ## Next step
 Build on the Jetson (`make run` with ALERT_COOLDOWN_SECONDS=20) to close T2-T4; then push.
