@@ -158,6 +158,12 @@ static int run_app () {
               << " ANALYTICS_VERSION=" << analytics_version << " CAMERA_COUNT=" << camera_count << std::endl;
     if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
 
+    // ALERT_COOLDOWN_SECONDS: the same camera + tracker + event code is blocked for this window in every alert path.
+    // 0 disables it. A negative or non-integer value throws here, before the pipeline is built (main prints [FATAL]).
+    int alert_cooldown = envcfg::alert_cooldown_seconds(cfg, kAlertCooldownDefaultSeconds);
+    set_alert_cooldown_seconds(alert_cooldown);
+    std::cout << "[CONFIG] ALERT_COOLDOWN_SECONDS=" << alert_cooldown << std::endl;
+
     // BENCH=1 (real env > .env): Azure is never configured, so telemetry stays off, and FPS is printed every second.
     // BENCH_NOBGR=1 is an experiment that implies bench mode: tiler, OSD and BGR conversion are removed from the pipeline.
     bool nobgr = cfg.get_string("BENCH_NOBGR", "") == "1";

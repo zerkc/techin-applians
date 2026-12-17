@@ -139,6 +139,20 @@ static void test_env_file_path_honors_env_file_variable() {
     unsetenv("ENV_FILE");
 }
 
+static void test_alert_cooldown_seconds_parsing() {
+    unsetenv("ALERT_COOLDOWN_SECONDS");
+    // Unset and empty fall back to the caller's default (180).
+    assert(envcfg::alert_cooldown_seconds(Config::from_text(""), 180) == 180);
+    assert(envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=\n"), 180) == 180);
+    // Valid non-negative integers, including 0 (disabled).
+    assert(envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=0\n"), 180) == 0);
+    assert(envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=20\n"), 180) == 20);
+    // Negative, non-integer and garbage values are startup errors that name the key.
+    assert(throws_with([&] { envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=-1\n"), 180); }, "ALERT_COOLDOWN_SECONDS"));
+    assert(throws_with([&] { envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=abc\n"), 180); }, "ALERT_COOLDOWN_SECONDS"));
+    assert(throws_with([&] { envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=1.5\n"), 180); }, "ALERT_COOLDOWN_SECONDS"));
+}
+
 static void test_replace_all_replaces_every_occurrence() {
     assert(envcfg::replace_all("@APP_ROOT@/a @APP_ROOT@/b", "@APP_ROOT@", "/workspace") == "/workspace/a /workspace/b");
     assert(envcfg::replace_all("no token here", "@APP_ROOT@", "/x") == "no token here");
@@ -183,6 +197,7 @@ static void test_default_roi_groups_fill_only_missing_cameras() {
 }
 
 int main() {
+    test_alert_cooldown_seconds_parsing();
     test_replace_all_replaces_every_occurrence();
     test_roi_stream_ids_reads_group_headers_only();
     test_tiler_grid_keeps_1x2_for_two_cameras();

@@ -24,12 +24,6 @@ private:
         return current;
     }
 
-    // Anti-saturation filter shared by every telemetry send (max 1 send per key per 10 s).
-    static SendCooldown& cooldown() {
-        static SendCooldown instance;
-        return instance;
-    }
-
     static std::string codificar_base64_texto(const std::string& entrada) {
         static const char matriz[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         std::string salida; int val = 0, valb = -6;
@@ -101,8 +95,9 @@ public:
 
         if (base64_imagen.empty()) return;
 
-        // Anti-saturation: at most 1 send every 10 s for the same camera/tracker/event key.
-        if (!cooldown().allow_now(camara_id, object_id, frame_num)) return;
+        // Cooldown is NOT checked here. The caller already admitted this event through
+        // alert_cooldown() (src/send_cooldown.hpp) before writing the JPEG, and that gate is the
+        // only one per path. A second check on the same shared key would block the event it just admitted.
 
         // Azure IoT Hub rejects messages above 256 KB; warn before sending.
         if (payload_too_large(base64_imagen.size())) {

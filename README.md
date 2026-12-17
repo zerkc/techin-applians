@@ -34,10 +34,13 @@ handled the same way.
 | `ANALYTICS_VERSION` | `v2` | Folder under `analytics/` used for `nvdsanalytics`. |
 | `CAMERA_COUNT` | `2` | Number of cameras. Must be at least 1. |
 | `CAMERA_<n>_URL` | none | RTSP URL of camera `n`, for `n` from 1 to `CAMERA_COUNT`. Required. |
+| `ALERT_COOLDOWN_SECONDS` | `180` | Alert cooldown in seconds, integer 0 or more. `0` disables it. |
 | `ENV_FILE` | `./.env` | Path of the `.env` file to read. |
 
+`ALERT_COOLDOWN_SECONDS` sets how long the same camera, tracker (person or column) and event code stay blocked after an alert: a repeat inside that window writes no snapshot and sends nothing, while a different event code, tracker or camera is not affected.
+
 A missing `CAMERA_<n>_URL` stops the application at startup with an error that names the variable.
-An invalid `CAMERA_COUNT` or an unknown value for a boolean setting also stops it with an error.
+An invalid `CAMERA_COUNT`, an invalid `ALERT_COOLDOWN_SECONDS` (negative or not an integer) or an unknown value for a boolean setting also stops it with an error.
 The application never prints RTSP URLs because they contain credentials.
 
 ### Precedence and `.env` format

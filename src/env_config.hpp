@@ -256,6 +256,16 @@ private:
     bool file_loaded_;
 };
 
+// ALERT_COOLDOWN_SECONDS: integer >= 0 (0 disables the cooldown). Unset or empty gives `fallback`.
+// Throws std::runtime_error naming the key for a non-integer ("abc", "1.5") or a negative value.
+inline int alert_cooldown_seconds(const Config& cfg, int fallback) {
+    int seconds = cfg.get_int("ALERT_COOLDOWN_SECONDS", fallback);
+    if (seconds < 0) {
+        throw std::runtime_error("ALERT_COOLDOWN_SECONDS must be 0 or more, got " + std::to_string(seconds));
+    }
+    return seconds;
+}
+
 }  // namespace envcfg
 
 #endif  // ENV_CONFIG_HPP

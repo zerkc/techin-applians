@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
+#include <stdexcept>
 #include "../src/send_cooldown.hpp"
 
 int main() {
@@ -87,6 +88,71 @@ int main() {
     assert(payload_too_large(1) == false);
     assert(payload_too_large(240000) == false);
     assert(payload_too_large(240001) == true);
+
+    // ---- Shared alert cooldown (ALERT_COOLDOWN_SECONDS) ----
+    // The shared instance keeps state across blocks, so every block uses its own camera ids.
+
+    // Default window is 180 s (checked before any setter call in this process).
+    assert(alert_cooldown_seconds() == 180);
+
+    // Default window boundary: blocked at 179 s, allowed at exactly 180 s.
+    {
+        SendCooldown& shared = alert_cooldown();
+        assert(shared.allow(9001, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9001, 7, 20, 1179, alert_cooldown_seconds()) == false);
+        assert(shared.allow(9001, 7, 20, 1180, alert_cooldown_seconds()) == true);
+    }
+
+    // A blocked attempt does not reset the timer: window runs from the allowed send at 1000.
+    {
+        SendCooldown& shared = alert_cooldown();
+        assert(shared.allow(9002, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9002, 7, 20, 1100, alert_cooldown_seconds()) == false);
+        assert(shared.allow(9002, 7, 20, 1180, alert_cooldown_seconds()) == true);
+    }
+
+    // Different camera, object or event code are independent under the shared window.
+    {
+        SendCooldown& shared = alert_cooldown();
+        assert(shared.allow(9003, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9004, 7, 20, 1000, alert_cooldown_seconds()) == true);  // other camera
+        assert(shared.allow(9003, 8, 20, 1000, alert_cooldown_seconds()) == true);  // other object
+        assert(shared.allow(9003, 7, 10, 1000, alert_cooldown_seconds()) == true);  // other code
+        assert(shared.allow(9003, 7, 20, 1001, alert_cooldown_seconds()) == false); // original still blocked
+    }
+
+    // Setter changes the window of the shared instance (20 s here).
+    set_alert_cooldown_seconds(20);
+    assert(alert_cooldown_seconds() == 20);
+    {
+        SendCooldown& shared = alert_cooldown();
+        assert(shared.allow(9005, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9005, 7, 20, 1019, alert_cooldown_seconds()) == false);
+        assert(shared.allow(9005, 7, 20, 1020, alert_cooldown_seconds()) == true);
+    }
+
+    // Window 0 disables the cooldown: every attempt is allowed.
+    set_alert_cooldown_seconds(0);
+    assert(alert_cooldown_seconds() == 0);
+    {
+        SendCooldown& shared = alert_cooldown();
+        assert(shared.allow(9006, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9006, 7, 20, 1000, alert_cooldown_seconds()) == true);
+        assert(shared.allow(9006, 7, 20, 1001, alert_cooldown_seconds()) == true);
+    }
+
+    // Negative window is rejected and leaves the previous value unchanged.
+    bool rejected = false;
+    try {
+        set_alert_cooldown_seconds(-1);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    assert(rejected == true);
+    assert(alert_cooldown_seconds() == 0);
+
+    set_alert_cooldown_seconds(180);
+    assert(alert_cooldown_seconds() == 180);
 
     std::printf("test_send_cooldown: all tests passed\n");
     return 0;

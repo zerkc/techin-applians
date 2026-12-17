@@ -37,7 +37,7 @@ static std::string codificar_base64_probes(const unsigned char* data, size_t inp
 }
 
 #include "azure_iot_manager.hpp"
-#include "cooldown_manager.hpp"
+#include "send_cooldown.hpp"
 #include "epp_processor.hpp" 
 
 // Number of cameras in the running pipeline (CAMERA_COUNT). main() sets it before PLAYING.
@@ -147,6 +147,15 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
                 std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id << " -> "
                           << (mi_codigo_columna == 5 ? "COLUMNA OBSTRUIDA (5)" : "COLUMNA NO OBSTRUIDA (6)")
                           << " | Delta: " << delta << std::endl;
+
+                // Gate BEFORE the JPEG write: a blocked column event writes no snapshot and sends nothing.
+                // Key = camera + constant 999 + column code (5 or 6). The 10 s sampling above is unchanged.
+                int ventana = alert_cooldown_seconds();
+                if (!alert_cooldown().allow_now(cam_id, 999, mi_codigo_columna, ventana)) {
+                    std::cout << "  [COOLDOWN] Cam: " << cam_id << " | column code " << mi_codigo_columna
+                              << " blocked (window " << ventana << " s)" << std::endl;
+                    continue;
+                }
 
                 char path_c[512];
                 g_snprintf(path_c, sizeof(path_c), "/workspace/techint_epp/events/columna_%d.jpg", cam_id);

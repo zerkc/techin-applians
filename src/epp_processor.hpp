@@ -12,7 +12,7 @@
 #include "nvbufsurface.h"
 #include "nvbufsurftransform.h"
 #include "guardar_jpeg.hpp"
-#include "cooldown_manager.hpp"
+#include "send_cooldown.hpp"
 #include "azure_iot_manager.hpp"
 #include "ppe_rules.hpp"
 
@@ -91,29 +91,36 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
         std::cout << "🔍 [REGLA COMPILADA] Cam: " << camara_id << " | ID Operario: " << track_id_operario
                   << " -> " << rule.message << " | Conf: " << acc.confidence_pct << "%" << std::endl;
 
-        if (manager_cooldown.verificar_y_actualizar(camara_id, track_id_operario)) {
-            std::string path_event = "/workspace/techint_epp/events/operario_" + std::to_string(track_id_operario) + ".jpg";
+        // Gate BEFORE the JPEG write, so a blocked event writes no snapshot and sends nothing.
+        // Key = camera + tracker + cloud event code (the same code Azure receives as frameNro).
+        int mapa_nube = ppe::cloud_code(rule.code);
+        int ventana = alert_cooldown_seconds();
+        if (!alert_cooldown().allow_now(camara_id, track_id_operario, mapa_nube, ventana)) {
+            std::cout << "  [COOLDOWN] Cam: " << camara_id << " | ID Operario: " << track_id_operario
+                      << " | code " << mapa_nube << " blocked (window " << ventana << " s)" << std::endl;
+            continue;
+        }
 
-            int margen_contexto = 60;
-            int x_min = std::max(0, p_left - margen_contexto);
-            int y_min = std::max(0, p_top - margen_contexto);
-            int p_right_ampliado = std::min(img_width, p_right + margen_contexto);
-            int p_bottom_ampliado = std::min(img_height, p_bottom + margen_contexto);
-            int width = p_right_ampliado - x_min;
-            int height = p_bottom_ampliado - y_min;
+        std::string path_event = "/workspace/techint_epp/events/operario_" + std::to_string(track_id_operario) + ".jpg";
 
-            guardar_jpeg_plano(path_event, frame_bgr_data, img_width, img_height, pitch, x_min, y_min, width, height);
+        int margen_contexto = 60;
+        int x_min = std::max(0, p_left - margen_contexto);
+        int y_min = std::max(0, p_top - margen_contexto);
+        int p_right_ampliado = std::min(img_width, p_right + margen_contexto);
+        int p_bottom_ampliado = std::min(img_height, p_bottom + margen_contexto);
+        int width = p_right_ampliado - x_min;
+        int height = p_bottom_ampliado - y_min;
 
-            std::ifstream f_img(path_event, std::ios::binary); std::string base64_real = "";
-            if (f_img.is_open()) {
-                std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(f_img)), std::istreambuf_iterator<char>()); f_img.close();
-                base64_real = calcular_base64_puro(buffer);
-            }
+        guardar_jpeg_plano(path_event, frame_bgr_data, img_width, img_height, pitch, x_min, y_min, width, height);
 
-            int mapa_nube = ppe::cloud_code(rule.code);
-            if (!base64_real.empty()) {
-                AzureIoTManager::enviar_telemetria_directa(camara_id, track_id_operario, mapa_nube, base64_real, (int)acc.confidence_pct);
-            }
+        std::ifstream f_img(path_event, std::ios::binary); std::string base64_real = "";
+        if (f_img.is_open()) {
+            std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(f_img)), std::istreambuf_iterator<char>()); f_img.close();
+            base64_real = calcular_base64_puro(buffer);
+        }
+
+        if (!base64_real.empty()) {
+            AzureIoTManager::enviar_telemetria_directa(camara_id, track_id_operario, mapa_nube, base64_real, (int)acc.confidence_pct);
         }
     }
 }
