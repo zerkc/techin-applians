@@ -16,11 +16,14 @@
 #   make -f Makefile.refine check-env    Check DeepStream and configs are present
 #   make -f Makefile.refine clean-refined
 #   make -f Makefile.refine refine-help
+#   make run-rtsp                        Render and run NVIDIA deepstream-app with RTSP output (view with ffplay; see README)
+#   make render-rtsp                     Render build/rtsp/ only (works on macOS, no DeepStream needed)
 #
 # Overrides:
 #   REFINED_SRC=src/main_refined.cpp   work on a copy of main.cpp
 #   REFINED_BIN=bin/my_name            output binary name
 #   DS_ROOT=/path CUDA_ROOT=/path      non-default install locations
+#   RTSP_PORT=8554                     RTSP output port for run-rtsp (env, .env or make variable)
 
 DS_ROOT   ?= /opt/nvidia/deepstream/deepstream
 CUDA_ROOT ?= /usr/local/cuda
@@ -51,7 +54,7 @@ LDFLAGS := -Wl,-rpath,$(DS_LIBDIR) -Wl,-rpath,$(CUDA_ROOT)/lib64
 export LD_LIBRARY_PATH := $(DS_LIBDIR):$(CUDA_ROOT)/lib64:$(LD_LIBRARY_PATH)
 
 .DEFAULT_GOAL := refined
-.PHONY: refined run run-bg bench bench-nobgr logs stop check-env clean-refined refine-help
+.PHONY: refined run run-bg bench bench-nobgr run-rtsp render-rtsp logs stop check-env clean-refined refine-help
 
 refined: $(REFINED_BIN)
 
@@ -95,6 +98,20 @@ bench bench-nobgr: refined check-env
 bench: BENCH_ENV := BENCH=1
 bench-nobgr: BENCH_ENV := BENCH=1 BENCH_NOBGR=1
 
+# RTSP preview: runs NVIDIA deepstream-app (not bin/techint_app_refined) with its sink set to RTSP output (type=4).
+# Settings use the same rules as the app (environment > .env > defaults). Output goes to build/rtsp/.
+# render-rtsp needs no DeepStream, so it can be checked on macOS. Camera URLs are never printed.
+RTSP_RENDER := sh scripts/render_rtsp_config.sh
+
+render-rtsp:
+	@RTSP_PORT='$(RTSP_PORT)' $(RTSP_RENDER) render
+
+# unset DISPLAY: without it EGL tries X11 and fails with "Authorization required" over SSH.
+run-rtsp: check-env render-rtsp
+	@command -v deepstream-app >/dev/null 2>&1 || { echo "ERROR: deepstream-app not found on PATH (run inside the DeepStream container)" >&2; exit 1; }
+	@port=$$(RTSP_PORT='$(RTSP_PORT)' $(RTSP_RENDER) port) && echo "[RTSP] View on your Mac: ffplay rtsp://<jetson-ip>:$$port/ds-test"
+	@unset DISPLAY; deepstream-app -c build/rtsp/deepstream_app_rtsp.txt
+
 logs:
 	tail -f $(LOG_FILE)
 
@@ -112,6 +129,8 @@ refine-help:
 	@echo "  bench          Build and run with BENCH=1 (per-camera FPS, Azure off); TEGRASTATS=1 also logs tegrastats"
 	@echo "  bench-nobgr    Same as bench plus BENCH_NOBGR=1 (experiment: no tiler/OSD/BGR, detections off)"
 	@echo "  logs / stop    Follow the log / kill the background run"
+	@echo "  run-rtsp       Render and run deepstream-app with RTSP output (default port 8554; view: ffplay rtsp://JETSON_IP:8554/ds-test)"
+	@echo "  render-rtsp    Render build/rtsp/ only (no DeepStream needed; works on macOS)"
 	@echo "Variables: DS_ROOT=$(DS_ROOT) CUDA_ROOT=$(CUDA_ROOT) CXX=$(CXX) CXXSTD=$(CXXSTD)"
 
 -include $(REFINED_OBJ:.o=.d)

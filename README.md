@@ -151,3 +151,27 @@ Caveats:
 
 - With live RTSP the FPS is capped by the camera rate (25 fps here). The bench shows backpressure, meaning how well the pipeline keeps up with the cameras. It does not show maximum capacity. Measuring maximum capacity needs file input.
 - Build and run inside the DeepStream container on the Jetson. The application does not compile on macOS, so `make -n bench` is only a dry run there.
+
+## RTSP preview (make run-rtsp)
+
+`make run-rtsp` runs NVIDIA's `deepstream-app` (not `bin/techint_app_refined`) with its sink set to RTSP output. It draws the annotated cameras as one tiled stream, so you can watch them from a Mac over SSH only, with no X11 or display on the Jetson.
+
+On the Jetson, inside the DeepStream container:
+
+```
+make run-rtsp
+```
+
+On the Mac (needs `ffplay`, for example from `brew install ffmpeg`):
+
+```
+ffplay rtsp://JETSON_IP:8554/ds-test
+```
+
+- The container must expose the port: start it with `-p 8554:8554`, or with host networking.
+- Port: `RTSP_PORT` (default `8554`), from the environment, `.env`, or the make command line: `make run-rtsp RTSP_PORT=8555`.
+- Cameras, models and analytics come from the same variables as the app (`CAMERA_COUNT`, `CAMERA_n_URL`, `MODEL_VERSION`, `ANALYTICS_VERSION`, `APP_ROOT`). Precedence is the same: real environment, then `.env`, then defaults.
+- `make render-rtsp` only writes the config to `build/rtsp/`. It does not need DeepStream, so you can run it on macOS to check the settings.
+- The generated files contain the camera URLs with their credentials. They stay under `build/`, which is git-ignored. The make output never prints the URLs.
+
+Caveat: this runs `deepstream-app`. It validates the cameras, the models and the ROI areas visually, but it does **not** run the app's own logic: PPE rules, cooldown, Azure telemetry and event snapshots are not active. Use `make run` to test those.
