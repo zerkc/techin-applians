@@ -168,7 +168,9 @@ build/refined_main.o: src/main.cpp /usr/include/gstreamer-1.0/gst/gst.h \
  /usr/include/gstreamer-1.0/gst/gsttypefindfactory.h \
  /usr/include/gstreamer-1.0/gst/gstutils.h \
  /usr/include/gstreamer-1.0/gst/gstparse.h \
- /usr/include/gstreamer-1.0/gst/gstcompat.h src/probes.hpp \
+ /usr/include/gstreamer-1.0/gst/gstcompat.h src/env_config.hpp \
+ src/azure_settings.hpp src/azure_iot_manager.hpp src/send_cooldown.hpp \
+ src/probes.hpp \
  /opt/nvidia/deepstream/deepstream/sources/includes/gstnvdsmeta.h \
  /usr/include/gstreamer-1.0/gst/video/video.h \
  /usr/include/gstreamer-1.0/gst/video/video-prelude.h \
@@ -220,13 +222,12 @@ build/refined_main.o: src/main.cpp /usr/include/gstreamer-1.0/gst/gst.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvdsmeta.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufaudio.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvds_latency_meta.h \
- src/analitica_columna.hpp src/guardar_jpeg.hpp src/base64_utils.hpp \
- src/hardware_detector.hpp src/analytics_columna_handler.hpp \
- /opt/nvidia/deepstream/deepstream/sources/includes/nvds_analytics_meta.h \
- src/azure_iot_manager.hpp src/cooldown_manager.hpp src/epp_processor.hpp \
+ src/analitica_columna.hpp src/guardar_jpeg.hpp src/cooldown_manager.hpp \
+ src/epp_processor.hpp \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurftransform.h \
- /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h
+ /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h \
+ src/ppe_rules.hpp src/fps_meter.hpp
 /usr/include/gstreamer-1.0/gst/gst.h:
 /usr/include/glib-2.0/glib.h:
 /usr/include/glib-2.0/glib/galloca.h:
@@ -413,6 +414,10 @@ build/refined_main.o: src/main.cpp /usr/include/gstreamer-1.0/gst/gst.h \
 /usr/include/gstreamer-1.0/gst/gstutils.h:
 /usr/include/gstreamer-1.0/gst/gstparse.h:
 /usr/include/gstreamer-1.0/gst/gstcompat.h:
+src/env_config.hpp:
+src/azure_settings.hpp:
+src/azure_iot_manager.hpp:
+src/send_cooldown.hpp:
 src/probes.hpp:
 /opt/nvidia/deepstream/deepstream/sources/includes/gstnvdsmeta.h:
 /usr/include/gstreamer-1.0/gst/video/video.h:
@@ -467,13 +472,10 @@ src/probes.hpp:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvds_latency_meta.h:
 src/analitica_columna.hpp:
 src/guardar_jpeg.hpp:
-src/base64_utils.hpp:
-src/hardware_detector.hpp:
-src/analytics_columna_handler.hpp:
-/opt/nvidia/deepstream/deepstream/sources/includes/nvds_analytics_meta.h:
-src/azure_iot_manager.hpp:
 src/cooldown_manager.hpp:
 src/epp_processor.hpp:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurftransform.h:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h:
+src/ppe_rules.hpp:
+src/fps_meter.hpp:
