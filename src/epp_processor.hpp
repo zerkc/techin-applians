@@ -13,6 +13,7 @@
 #include "nvbufsurftransform.h"
 #include "guardar_jpeg.hpp"
 #include "send_cooldown.hpp"
+#include "buzzer.hpp"
 #include "azure_iot_manager.hpp"
 #include "ppe_rules.hpp"
 
@@ -100,6 +101,7 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
                       << " | code " << mapa_nube << " blocked (window " << ventana << " s)" << std::endl;
             continue;
         }
+        buzzer_notifier().notify(mapa_nube);  // cheap: queues the byte, the worker thread writes it
 
         std::string path_event = "/workspace/techint_epp/events/operario_" + std::to_string(track_id_operario) + ".jpg";
 

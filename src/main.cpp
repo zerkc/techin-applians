@@ -17,6 +17,7 @@
 #include "azure_iot_manager.hpp"
 #include "probes.hpp"
 #include "fps_meter.hpp"
+#include "buzzer.hpp"
 
 static GMainLoop *loop = NULL;
 
@@ -163,6 +164,17 @@ static int run_app () {
     int alert_cooldown = envcfg::alert_cooldown_seconds(cfg, kAlertCooldownDefaultSeconds);
     set_alert_cooldown_seconds(alert_cooldown);
     std::cout << "[CONFIG] ALERT_COOLDOWN_SECONDS=" << alert_cooldown << std::endl;
+
+    // BUZZER_ENABLED=1 (default off) starts the Arduino Nano buzzer on BUZZER_DEVICE (default /dev/ttyUSB0).
+    // Off means no serial port is opened and no thread is started. A non-boolean value throws here (main prints [FATAL]).
+    bool buzzer_on = cfg.get_bool("BUZZER_ENABLED", false);
+    std::string buzzer_device = cfg.get_string("BUZZER_DEVICE", "/dev/ttyUSB0");
+    if (buzzer_on) {
+        std::cout << "[CONFIG] BUZZER_ENABLED=1 BUZZER_DEVICE=" << buzzer_device << std::endl;
+        buzzer_notifier().start(buzzer_device);
+    } else {
+        std::cout << "[CONFIG] BUZZER_ENABLED=0: buzzer off" << std::endl;
+    }
 
     // BENCH=1 (real env > .env): Azure is never configured, so telemetry stays off, and FPS is printed every second.
     // BENCH_NOBGR=1 is an experiment that implies bench mode: tiler, OSD and BGR conversion are removed from the pipeline.

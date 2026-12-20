@@ -38,6 +38,7 @@ static std::string codificar_base64_probes(const unsigned char* data, size_t inp
 
 #include "azure_iot_manager.hpp"
 #include "send_cooldown.hpp"
+#include "buzzer.hpp"
 #include "epp_processor.hpp" 
 
 // Number of cameras in the running pipeline (CAMERA_COUNT). main() sets it before PLAYING.
@@ -157,6 +158,7 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
                               << " blocked (window " << ventana << " s)" << std::endl;
                     continue;
                 }
+                buzzer_notifier().notify(mi_codigo_columna);  // only code 5 (column obstructed) sounds
 
                 char path_c[512];
                 g_snprintf(path_c, sizeof(path_c), "/workspace/techint_epp/events/columna_%d.jpg", cam_id);
