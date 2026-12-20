@@ -18,6 +18,7 @@
 #   make -f Makefile.refine refine-help
 #   make run-rtsp                        Render and run NVIDIA deepstream-app with RTSP output (view with ffplay; see README)
 #   make render-rtsp                     Render build/rtsp/ only (works on macOS, no DeepStream needed)
+#   make test-buzzer                     Buzzer unit tests, then the Nano sound check (needs BUZZER_ENABLED=1; see README)
 #
 # Overrides:
 #   REFINED_SRC=src/main_refined.cpp   work on a copy of main.cpp
@@ -54,7 +55,7 @@ LDFLAGS := -Wl,-rpath,$(DS_LIBDIR) -Wl,-rpath,$(CUDA_ROOT)/lib64
 export LD_LIBRARY_PATH := $(DS_LIBDIR):$(CUDA_ROOT)/lib64:$(LD_LIBRARY_PATH)
 
 .DEFAULT_GOAL := refined
-.PHONY: refined run run-bg bench bench-nobgr run-rtsp render-rtsp logs stop check-env clean-refined refine-help
+.PHONY: refined run run-bg bench bench-nobgr run-rtsp render-rtsp test-buzzer logs stop check-env clean-refined refine-help
 
 refined: $(REFINED_BIN)
 
@@ -112,6 +113,17 @@ run-rtsp: check-env render-rtsp
 	@port=$$(RTSP_PORT='$(RTSP_PORT)' $(RTSP_RENDER) port) && echo "[RTSP] View on your Mac: ffplay rtsp://<jetson-ip>:$$port/ds-test"
 	@unset DISPLAY; deepstream-app -c build/rtsp/deepstream_app_rtsp.txt
 
+# Buzzer check: host unit tests first, then tools/probar_buzzer.cpp against the real Nano.
+# Reads BUZZER_ENABLED / BUZZER_DEVICE like the app (environment > .env). Needs no DeepStream, only g++.
+TEST_STD ?= c++17
+
+test-buzzer: | build
+	$(CXX) -std=$(TEST_STD) -Wall -Wextra -pthread -o build/test_buzzer tests/test_buzzer.cpp
+	./build/test_buzzer
+	@echo "test_buzzer: unit tests passed"
+	$(CXX) -std=$(TEST_STD) -Wall -Wextra -pthread -o build/probar_buzzer tools/probar_buzzer.cpp
+	./build/probar_buzzer
+
 logs:
 	tail -f $(LOG_FILE)
 
@@ -131,6 +143,7 @@ refine-help:
 	@echo "  logs / stop    Follow the log / kill the background run"
 	@echo "  run-rtsp       Render and run deepstream-app with RTSP output (default port 8554; view: ffplay rtsp://JETSON_IP:8554/ds-test)"
 	@echo "  render-rtsp    Render build/rtsp/ only (no DeepStream needed; works on macOS)"
+	@echo "  test-buzzer    Buzzer unit tests, then the Nano check (BUZZER_ENABLED=1 required; listen for 3 patterns)"
 	@echo "Variables: DS_ROOT=$(DS_ROOT) CUDA_ROOT=$(CUDA_ROOT) CXX=$(CXX) CXXSTD=$(CXXSTD)"
 
 -include $(REFINED_OBJ:.o=.d)

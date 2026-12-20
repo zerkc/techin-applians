@@ -35,9 +35,15 @@ handled the same way.
 | `CAMERA_COUNT` | `2` | Number of cameras. Must be at least 1. |
 | `CAMERA_<n>_URL` | none | RTSP URL of camera `n`, for `n` from 1 to `CAMERA_COUNT`. Required. |
 | `ALERT_COOLDOWN_SECONDS` | `180` | Alert cooldown in seconds, integer 0 or more. `0` disables it. |
+| `BUZZER_ENABLED` | `0` | `1` enables the Arduino Nano buzzer. Off: no serial port is opened and no thread starts. |
+| `BUZZER_DEVICE` | `/dev/ttyUSB0` | Serial port of the Nano (9600 8N1). Used only when `BUZZER_ENABLED=1`. |
 | `ENV_FILE` | `./.env` | Path of the `.env` file to read. |
 
 `ALERT_COOLDOWN_SECONDS` sets how long the same camera, tracker (person or column) and event code stay blocked after an alert: a repeat inside that window writes no snapshot and sends nothing, while a different event code, tracker or camera is not affected.
+
+`BUZZER_ENABLED=1` makes the application write one byte to the Nano for each alert that passes the cooldown: no helmet (code 10) writes `1`, short sleeves (11) writes `2`, column obstructed (5) writes `3`. Other codes stay silent. The port is opened once at startup and the first write waits 2 s, because the Nano resets when the port opens. After a failed write the port is reopened. A notification gets at most 3 attempts and is dropped after 5 s, so it is never retried forever. A worker thread does the writes, so the camera pipeline never blocks on serial I/O. Serial output is Linux-only; elsewhere the buzzer logs one line and stays off.
+
+To check it on a Jetson with the Nano plugged in, set `BUZZER_ENABLED=1` and run `make test-buzzer`. It runs the unit tests, then `tools/probar_buzzer.cpp`: port access, a dead-letter check against a missing port (needs no hardware), silent codes, and the three sounds (listen for 3 different patterns). Exit code 0 means the automatic checks passed; the sound itself is a manual check.
 
 A missing `CAMERA_<n>_URL` stops the application at startup with an error that names the variable.
 An invalid `CAMERA_COUNT`, an invalid `ALERT_COOLDOWN_SECONDS` (negative or not an integer) or an unknown value for a boolean setting also stops it with an error.
