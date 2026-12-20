@@ -15,7 +15,11 @@ struct RectPersona { int x0, y0, x1, y1; };
 struct ResultadoColumna {
     double score;    // fraction of evaluated blocks flagged as changed, in [0, 1]
     bool obstruida;  // temporal state after the persistence rules
-    bool indeterminada = false;  // true when too much of the ROI was masked by person boxes; state unchanged
+    bool indeterminada;  // true when too much of the ROI was masked by person boxes; state unchanged
+
+    // Explicit constructor: the app builds with -std=c++11, where a default member initializer
+    // would make this struct a non-aggregate and break brace initialization such as {0.0, false}.
+    ResultadoColumna(double s = 0.0, bool o = false, bool i = false) : score(s), obstruida(o), indeterminada(i) {}
 };
 
 // ---- Tunables ---------------------------------------------------------------
