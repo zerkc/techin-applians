@@ -8,16 +8,20 @@ display-roi-config=1
 [roi-filtering-stream-0]
 enable=1
 # ROI Histórico Oficial Cámara 555 (Planchado y cerrado en herradura exacta sobre la tapa gris)
-roi-columna=405;380;330;470;460;535;260;660
+#roi-columna=405;380;330;470;460;535;260;660
 #roi-columna=150;580;330;270;715;335;515;460
+#roi-columna=399;521;539;424;736;497;598;581
+roi-columna=405;520;585;410;715;475;515;600
 inverse=0
 class-id=0
 
 [roi-filtering-stream-1]
 enable=1
 # ROI Histórico Oficial Cámara 556 (Espejo alineado plano)
-roi-columna=1300;200;1550;150;1650;240;1400;310 
-#roi-columna=1450;250;1550;185;1750;245;1660;335 
+#roi-columna=1300;200;1550;150;1650;240;1400;310
+#roi-columna=1450;250;1550;185;1750;245;1660;335
+#roi-columna=1190;309;1315;243;1503;324;1399;396
+roi-columna=1200;300;1300;235;1500;295;1410;385
 inverse=0
 class-id=0
 
