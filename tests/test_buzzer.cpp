@@ -96,6 +96,50 @@ int main() {
         assert(q.size() == 0);
     }
 
+    // ---- drop_expired: removes entries older than 5 s, keeps the rest, returns the count ----
+    {
+        // Empty queue returns 0.
+        BuzzerRetryQueue q;
+        assert(q.drop_expired(10000) == 0);
+        assert(q.size() == 0);
+    }
+    {
+        // Exactly 5000 ms old is kept (retention is inclusive).
+        BuzzerRetryQueue q;
+        q.push('1', 0);
+        assert(q.drop_expired(5000) == 0);
+        assert(q.size() == 1);
+    }
+    {
+        // 5001 ms old is removed.
+        BuzzerRetryQueue q;
+        q.push('1', 0);
+        assert(q.drop_expired(5001) == 1);
+        assert(q.size() == 0);
+    }
+    {
+        // Removes every expired entry, returns the count, leaves newer entries untouched.
+        BuzzerRetryQueue q;
+        q.push('1', 0);       // 6000 ms old at now=6000: expired
+        q.push('2', 500);     // 5500 ms old: expired
+        q.push('3', 1000);    // 5000 ms old: kept
+        q.push('1', 4000);    // 2000 ms old: kept
+        assert(q.drop_expired(6000) == 2);
+        assert(q.size() == 2);
+        BuzzerEntry e;
+        assert(q.take_due(6000, e) && e.byte == '3');
+        assert(q.take_due(6000, e) && e.byte == '1');
+        assert(q.size() == 0);
+    }
+    {
+        // Nothing expired: returns 0 and keeps everything.
+        BuzzerRetryQueue q;
+        q.push('2', 1000);
+        q.push('3', 2000);
+        assert(q.drop_expired(3000) == 0);
+        assert(q.size() == 2);
+    }
+
     // ---- Isolation: a failing entry waiting for its retry does not block newer ones ----
     {
         BuzzerRetryQueue q;

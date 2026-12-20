@@ -119,6 +119,14 @@ public:
         return true;
     }
 
+    // Drops every entry older than the retention window. Returns how many were removed.
+    std::size_t drop_expired(long long now_ms) {
+        std::lock_guard<std::mutex> lock(mtx_);
+        std::size_t before = entries_.size();
+        drop_expired_locked(now_ms);
+        return before - entries_.size();
+    }
+
     std::size_t size() const {
         std::lock_guard<std::mutex> lock(mtx_);
         return entries_.size();
@@ -261,6 +269,11 @@ private:
         while (!stop_.load()) {
             if (fd_ < 0) {
                 if (!open_port()) {
+                    // Without this, expired notifications stay queued while the device is missing.
+                    std::size_t dropped = queue_.drop_expired(now_ms());
+                    if (dropped > 0) {
+                        std::cout << "[BUZZER] " << dropped << " notification(s) dropped: device unavailable" << std::endl;
+                    }
                     pause(kBuzzerReopenWaitMs);
                     continue;
                 }
