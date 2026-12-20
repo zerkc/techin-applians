@@ -32,6 +32,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace envcfg {
 
@@ -97,26 +99,105 @@ inline std::string replace_all(const std::string& text, const std::string& from,
     return out;
 }
 
+// Stream id from a trimmed [roi-filtering-stream-N] header line. False for any other line.
+inline bool roi_stream_header_id(const std::string& trimmed_line, int& id) {
+    const std::string prefix = "[roi-filtering-stream-";
+    if (trimmed_line.compare(0, prefix.size(), prefix) != 0) return false;
+    std::string::size_type close = trimmed_line.find(']', prefix.size());
+    if (close == std::string::npos) return false;
+    std::string digits = trimmed_line.substr(prefix.size(), close - prefix.size());
+    if (digits.empty()) return false;
+    for (std::string::size_type i = 0; i < digits.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(digits[i]))) return false;
+    }
+    id = std::atoi(digits.c_str());
+    return true;
+}
+
 // Stream ids declared by active [roi-filtering-stream-N] group headers in an nvdsanalytics config.
 inline std::set<int> roi_stream_ids(const std::string& config_text) {
-    const std::string prefix = "[roi-filtering-stream-";
     std::set<int> ids;
     std::istringstream in(config_text);
     std::string line;
     while (std::getline(in, line)) {
-        std::string t = trim(line);
-        if (t.compare(0, prefix.size(), prefix) != 0) continue;
-        std::string::size_type close = t.find(']', prefix.size());
-        if (close == std::string::npos) continue;
-        std::string digits = t.substr(prefix.size(), close - prefix.size());
-        if (digits.empty()) continue;
-        bool numeric = true;
-        for (std::string::size_type i = 0; i < digits.size(); ++i) {
-            if (!std::isdigit(static_cast<unsigned char>(digits[i]))) numeric = false;
-        }
-        if (numeric) ids.insert(std::atoi(digits.c_str()));
+        int id = 0;
+        if (roi_stream_header_id(trim(line), id)) ids.insert(id);
     }
     return ids;
+}
+
+// Strict integer token: optional sign, digits only, within int range.
+inline bool parse_int_token(const std::string& token, int& out) {
+    std::string::size_type i = (!token.empty() && (token[0] == '-' || token[0] == '+')) ? 1 : 0;
+    if (i >= token.size()) return false;
+    for (std::string::size_type k = i; k < token.size(); ++k) {
+        if (!std::isdigit(static_cast<unsigned char>(token[k]))) return false;
+    }
+    errno = 0;
+    long parsed = std::strtol(token.c_str(), NULL, 10);
+    if (errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX) return false;
+    out = static_cast<int>(parsed);
+    return true;
+}
+
+// Parses a "x;y;x;y;..." polygon value. Valid only with >= 3 points, an even number of
+// integer coordinates and non-zero area (shoelace formula). Zero polygons are degenerate.
+inline bool parse_roi_polygon(const std::string& value, std::vector<std::pair<int, int>>& points) {
+    std::vector<int> coords;
+    std::string::size_type start = 0;
+    while (true) {
+        std::string::size_type semi = value.find(';', start);
+        std::string token = trim(value.substr(start, semi == std::string::npos ? std::string::npos : semi - start));
+        int v = 0;
+        if (!parse_int_token(token, v)) return false;
+        coords.push_back(v);
+        if (semi == std::string::npos) break;
+        start = semi + 1;
+    }
+    if (coords.size() % 2 != 0 || coords.size() < 6) return false;
+
+    const std::vector<int>::size_type n = coords.size() / 2;
+    long long twice_area = 0;
+    for (std::vector<int>::size_type i = 0; i < n; ++i) {
+        std::vector<int>::size_type j = (i + 1) % n;
+        long long xi = coords[2 * i], yi = coords[2 * i + 1];
+        long long xj = coords[2 * j], yj = coords[2 * j + 1];
+        twice_area += xi * yj - xj * yi;
+    }
+    if (twice_area == 0) return false;
+
+    points.clear();
+    for (std::vector<int>::size_type i = 0; i < n; ++i) {
+        points.push_back(std::make_pair(coords[2 * i], coords[2 * i + 1]));
+    }
+    return true;
+}
+
+// Column polygons per stream id, read from active `roi-columna=` lines inside [roi-filtering-stream-N]
+// sections. Commented lines, other sections and invalid polygons (see parse_roi_polygon) are ignored.
+// If a section has several valid lines, the last one wins, as a repeated key does in the config.
+// Streams without a valid polygon are absent from the result.
+inline std::map<int, std::vector<std::pair<int, int>>> roi_columna_polygons(const std::string& config_text) {
+    std::map<int, std::vector<std::pair<int, int>>> polygons;
+    std::istringstream in(config_text);
+    std::string line;
+    bool in_roi_stream = false;
+    int current = -1;
+    while (std::getline(in, line)) {
+        std::string t = trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        if (t[0] == '[') {
+            in_roi_stream = roi_stream_header_id(t, current);  // any other header leaves the group
+            continue;
+        }
+        std::string::size_type eq = t.find('=');
+        if (!in_roi_stream || eq == std::string::npos) continue;
+        if (trim(t.substr(0, eq)) != "roi-columna") continue;
+
+        std::vector<std::pair<int, int>> points;
+        if (parse_roi_polygon(strip_value(trim(t.substr(eq + 1))), points)) polygons[current] = points;
+    }
+    return polygons;
 }
 
 // Grid for nvmultistreamtiler: cols = ceil(sqrt(n)), rows = ceil(n / cols).

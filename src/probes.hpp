@@ -36,6 +36,8 @@ static std::string codificar_base64_probes(const unsigned char* data, size_t inp
     return output;
 }
 
+#include <map>
+#include <utility>
 #include "azure_iot_manager.hpp"
 #include "send_cooldown.hpp"
 #include "buzzer.hpp"
@@ -51,21 +53,52 @@ static int telemetry_camera_id (int index, bool es_jetson01) { return (es_jetson
 static unsigned long ultimo_envio_columna[2] = {0, 0};
 static unsigned long ultimo_print_segundero = 0;
 
-// Column check for one camera. The column ROIs are certified only for source indices 0 and 1;
-// every other camera runs PPE detection and skips this check.
+// Column check for one camera. The polygon comes from the active nvdsanalytics config (roi-columna);
+// only source indices 0 and 1 have a column check. Other cameras run PPE detection only.
 struct CanalColumna {
     int indice;                      // source index (stream id)
     std::vector<PuntoROI> roi;       // ROI polygon in mosaic coordinates
     std::string etiqueta;            // label used in the live monitor line
 };
 
-static std::vector<CanalColumna> canales_columna (bool es_jetson01) {
-    if (es_jetson01) {
-        return { {0, {{1120, 465}, {1240, 380}, {1450, 485}, {1330, 580}}, "SUDOESTE (555)"},
-                 {1, {{465, 475}, {675, 400}, {775, 480}, {555, 580}}, "SUDESTE (556)"} };
+// Column polygons per source index, parsed from the analytics config by main() (see set_column_rois).
+static std::map<int, std::vector<std::pair<int, int>>> g_column_rois;
+
+// Installs the polygons from the analytics config. Logs one [CONFIG] line per column channel (0 and 1,
+// below camera_count): the polygon in use, or that the column check is skipped.
+static void set_column_rois (const std::map<int, std::vector<std::pair<int, int>>>& rois, int camera_count) {
+    g_column_rois = rois;
+    for (int indice = 0; indice < 2 && indice < camera_count; ++indice) {
+        std::map<int, std::vector<std::pair<int, int>>>::const_iterator it = g_column_rois.find(indice);
+        if (it == g_column_rois.end()) {
+            std::cout << "[CONFIG] CAMERA_" << (indice + 1) << " column check skipped: no valid roi-columna polygon in the analytics config" << std::endl;
+            continue;
+        }
+        std::cout << "[CONFIG] CAMERA_" << (indice + 1) << " column ROI (source " << indice << "):";
+        for (size_t k = 0; k < it->second.size(); ++k) {
+            std::cout << " " << it->second[k].first << "," << it->second[k].second;
+        }
+        std::cout << std::endl;
     }
-    return { {0, {{405, 380}, {585, 270}, {715, 335}, {515, 460}}, "NORESTE (557)"},
-             {1, {{1300, 200}, {1550, 150}, {1650, 240}, {1400, 310}}, "NOROESTE (558)"} };
+}
+
+// One channel per column camera that has a valid polygon. Labels depend on the host, as before.
+static std::vector<CanalColumna> canales_columna (bool es_jetson01) {
+    static const char* const etiquetas_jetson01[2] = {"SUDOESTE (555)", "SUDESTE (556)"};
+    static const char* const etiquetas_resto[2]    = {"NORESTE (557)", "NOROESTE (558)"};
+    std::vector<CanalColumna> canales;
+    for (int indice = 0; indice < 2; ++indice) {
+        std::map<int, std::vector<std::pair<int, int>>>::const_iterator it = g_column_rois.find(indice);
+        if (it == g_column_rois.end()) continue;  // no valid polygon: this camera skips the column check
+        CanalColumna canal;
+        canal.indice = indice;
+        for (size_t k = 0; k < it->second.size(); ++k) {
+            canal.roi.push_back(PuntoROI{it->second[k].first, it->second[k].second});
+        }
+        canal.etiqueta = es_jetson01 ? etiquetas_jetson01[indice] : etiquetas_resto[indice];
+        canales.push_back(canal);
+    }
+    return canales;
 }
 
 static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadProbeInfo * info, gpointer u_data) {
@@ -141,7 +174,9 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             int cam_id = telemetry_camera_id(canal->indice, es_jetson01);
             int flag = 30;
             if (frame_bgr_data != NULL) {
-                ResultadoColumna r = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
+                // Same polygon for the detector and for the photo crop (bbox of canal->roi).
+                ResultadoColumna r = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max,
+                                                                  nullptr, &canal->roi);
                 double delta = r.score;
                 flag = r.obstruida ? 31 : 30;
 

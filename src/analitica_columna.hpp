@@ -133,8 +133,10 @@ static bool bloque_enmascarado(int xa, int xb, int ya, int yb, const std::vector
 }
 
 // Fixed empty-column reference: captures the gray grid from this frame and keeps it frozen.
-static void fijar_referencia_columna(int camara_id, uint8_t* frame_bgr_data, int pitch, int rx_min, int ry_min, int rx_max, int ry_max) {
-    const std::vector<PuntoROI>& roi_actual = (camara_id == 0) ? ROI_CAM0 : ROI_CAM1;
+// `roi` (optional): column polygon from the analytics config; nullptr keeps the built-in ROI_CAM0/1.
+static void fijar_referencia_columna(int camara_id, uint8_t* frame_bgr_data, int pitch, int rx_min, int ry_min, int rx_max, int ry_max,
+                                     const std::vector<PuntoROI>* roi = nullptr) {
+    const std::vector<PuntoROI>& roi_actual = roi ? *roi : ((camara_id == 0) ? ROI_CAM0 : ROI_CAM1);
     FondoColumna& fondo = (camara_id == 0) ? control_fondo_cam0 : control_fondo_cam1;
 
     const int cols  = (rx_max - rx_min) / PASO_MUESTREO + 1;
@@ -153,9 +155,12 @@ static void fijar_referencia_columna(int camara_id, uint8_t* frame_bgr_data, int
 }
 
 // `personas` (optional): person boxes in frame coordinates; nullptr keeps the unmasked behaviour.
+// `roi` (optional): column polygon from the analytics config; nullptr keeps the built-in ROI_CAM0/1.
+// The bbox (rx_min..ry_max) is the caller's job and must enclose the polygon in use.
 static ResultadoColumna calcular_cambio_base_columna(int camara_id, uint8_t* frame_bgr_data, int pitch, int rx_min, int ry_min, int rx_max, int ry_max,
-                                                     const std::vector<RectPersona>* personas = nullptr) {
-    const std::vector<PuntoROI>& roi_actual = (camara_id == 0) ? ROI_CAM0 : ROI_CAM1;
+                                                     const std::vector<RectPersona>* personas = nullptr,
+                                                     const std::vector<PuntoROI>* roi = nullptr) {
+    const std::vector<PuntoROI>& roi_actual = roi ? *roi : ((camara_id == 0) ? ROI_CAM0 : ROI_CAM1);
     FondoColumna& fondo = (camara_id == 0) ? control_fondo_cam0 : control_fondo_cam1;
 
     // Sample grid: same positions as the original step-4 scan over the ROI bbox.

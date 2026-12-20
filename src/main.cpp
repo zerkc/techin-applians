@@ -204,9 +204,11 @@ static int run_app () {
               << camera_count << " camera(s)" << std::endl;
     for (int i = 0; i < camera_count; ++i) {
         if (!roi_streams.count(i)) {
-            std::cout << "[CONFIG] CAMERA_" << (i + 1) << " has no ROI group: PPE detection only, column check skipped" << std::endl;
+            std::cout << "[CONFIG] CAMERA_" << (i + 1) << " has no ROI group: PPE detection only" << std::endl;
         }
     }
+    // Column polygons for the column check (cameras 0 and 1) come from the same config text. Logs each channel.
+    set_column_rois(envcfg::roi_columna_polygons(analytics_original), camera_count);
 
     GeneratedConfigs generated;
     std::string person_cfg  = generated.write("config_infer_person.txt",  resolve_config(models_dir + "/config_infer_person.txt", app_root));

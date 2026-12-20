@@ -9,11 +9,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 #include "../src/env_config.hpp"
 
 using envcfg::Config;
@@ -196,7 +199,150 @@ static void test_default_roi_groups_fill_only_missing_cameras() {
     assert(envcfg::with_default_roi_groups(base, 1) == base);  // nothing missing: unchanged
 }
 
+typedef std::map<int, std::vector<std::pair<int, int>>> RoiMap;
+
+// Copy of analytics/v2/config_nvdsanalytics.txt (active stream 0 and 1 polygons, plus commented history).
+static const char* const kConfigV2 = R"CFG([property]
+enable=1
+config-width=1920
+config-height=1080
+osd-mode=2
+display-roi-config=1
+
+[roi-filtering-stream-0]
+enable=1
+# ROI Histórico Oficial Cámara 555 (Planchado y cerrado en herradura exacta sobre la tapa gris)
+#roi-columna=405;380;330;470;460;535;260;660
+#roi-columna=150;580;330;270;715;335;515;460
+#roi-columna=399;521;539;424;736;497;598;581
+roi-columna=405;520;585;410;715;475;515;600
+inverse=0
+class-id=0
+
+[roi-filtering-stream-1]
+enable=1
+# ROI Histórico Oficial Cámara 556 (Espejo alineado plano)
+#roi-columna=1300;200;1550;150;1650;240;1400;310
+#roi-columna=1450;250;1550;185;1750;245;1660;335
+#roi-columna=1190;309;1315;243;1503;324;1399;396
+roi-columna=1200;300;1300;235;1500;295;1410;385
+inverse=0
+class-id=0
+)CFG";
+
+// Copy of analytics/v1/config_nvdsanalytics.txt: stream 2 is all zeros (no column ROI).
+static const char* const kConfigV1 = R"CFG([property]
+enable=1
+config-width=1920
+config-height=1080
+osd-mode=2
+display-roi-config=1
+display-analytics-text=1
+
+[roi-filtering-stream-0]
+enable=1
+# ROI Histórico Oficial Cámara 555 (Grúa Sudoeste)
+roi-columna=1247;381;1123;465;1349;577;1449;471
+class-id=0;24;26;28
+
+[roi-filtering-stream-1]
+enable=1
+# ROI Histórico Oficial Cámara 556 (Grúa Sudeste)
+roi-columna=474;461;673;392;792;483;566;579
+class-id=0;24;26;28
+
+[roi-filtering-stream-2]
+enable=1
+# Cámara 554 (Grúa Complementaria) - Libre de columnas y anulada en ceros
+roi-columna=0;0;0;0;0;0;0;0
+class-id=0
+)CFG";
+
+static void test_roi_columna_v2_real_config() {
+    RoiMap m = envcfg::roi_columna_polygons(kConfigV2);
+    assert(m.size() == 2);
+    assert(m.count(0) == 1 && m.count(1) == 1);
+    std::vector<std::pair<int, int>> s0 = {{405, 520}, {585, 410}, {715, 475}, {515, 600}};
+    std::vector<std::pair<int, int>> s1 = {{1200, 300}, {1300, 235}, {1500, 295}, {1410, 385}};
+    assert(m[0] == s0);  // commented history lines are not read
+    assert(m[1] == s1);
+}
+
+static void test_roi_columna_v1_zero_stream_yields_nothing() {
+    RoiMap m = envcfg::roi_columna_polygons(kConfigV1);
+    assert(m.size() == 2);
+    assert(m.count(2) == 0);  // all-zero polygon is degenerate
+    std::vector<std::pair<int, int>> s0 = {{1247, 381}, {1123, 465}, {1349, 577}, {1449, 471}};
+    assert(m[0] == s0);
+    assert(m.count(1) == 1);
+}
+
+static void test_roi_columna_ignores_other_sections() {
+    // Same key outside [roi-filtering-stream-N] must not count, and a foreign header ends the group.
+    std::string text =
+        "[property]\nroi-columna=10;10;50;10;50;50\n"
+        "[roi-filtering-stream-0]\nroi-columna=1;1;5;1;5;5\n"
+        "[class-attrs-all]\nroi-columna=10;10;50;10;50;50\n"
+        "[roi-filtering-stream-3]\nenable=1\n";
+    RoiMap m = envcfg::roi_columna_polygons(text);
+    assert(m.size() == 1);
+    assert(m.count(0) == 1);
+    std::vector<std::pair<int, int>> s0 = {{1, 1}, {5, 1}, {5, 5}};
+    assert(m[0] == s0);
+}
+
+static void test_roi_columna_ignores_commented_lines() {
+    std::string text =
+        "[roi-filtering-stream-0]\n# roi-columna=0;0;10;0;0;10\n#roi-columna=0;0;10;0;0;10\n"
+        "  #roi-columna=0;0;10;0;0;10\n"
+        "[roi-filtering-stream-1]\n#[roi-filtering-stream-2]\nroi-columna=0;0;10;0;0;10\n";
+    RoiMap m = envcfg::roi_columna_polygons(text);
+    assert(m.count(0) == 0);
+    assert(m.count(2) == 0);
+    assert(m.count(1) == 1);
+}
+
+static void test_roi_columna_rejects_invalid_polygons() {
+    std::string text =
+        "[roi-filtering-stream-0]\nroi-columna=1;1;5;5\n"          // 2 points
+        "[roi-filtering-stream-1]\nroi-columna=1;1;5;1;5;5;9\n"    // odd coordinate count
+        "[roi-filtering-stream-2]\nroi-columna=1;1;5;x;5;5\n"      // non-numeric
+        "[roi-filtering-stream-3]\nroi-columna=1;1;5;;5;5\n"       // empty coordinate
+        "[roi-filtering-stream-4]\nroi-columna=1;1;5;5;9;9\n"      // collinear, zero area
+        "[roi-filtering-stream-5]\nroi-columna=0;0;0;0;0;0;0;0\n"  // all zeros
+        "[roi-filtering-stream-6]\nroi-columna=0;0;10;0;0;10\n";   // valid triangle
+    RoiMap m = envcfg::roi_columna_polygons(text);
+    assert(m.size() == 1);
+    assert(m.count(6) == 1);
+    std::vector<std::pair<int, int>> tri = {{0, 0}, {10, 0}, {0, 10}};
+    assert(m[6] == tri);
+}
+
+static void test_roi_columna_accepts_spacing_crlf_and_inline_comment() {
+    std::string text = "[roi-filtering-stream-0]\r\nroi-columna = 0 ; 0 ; 10 ; 0 ; 0 ; 10  # note\r\n";
+    RoiMap m = envcfg::roi_columna_polygons(text);
+    std::vector<std::pair<int, int>> tri = {{0, 0}, {10, 0}, {0, 10}};
+    assert(m.size() == 1 && m[0] == tri);
+}
+
+static void test_roi_columna_last_valid_line_wins() {
+    std::string text =
+        "[roi-filtering-stream-0]\nroi-columna=0;0;10;0;0;10\n"
+        "roi-columna=1;1;5;1;5;5\nroi-columna=bad\n";
+    RoiMap m = envcfg::roi_columna_polygons(text);
+    std::vector<std::pair<int, int>> second = {{1, 1}, {5, 1}, {5, 5}};
+    assert(m.size() == 1 && m[0] == second);
+    assert(envcfg::roi_columna_polygons("").empty());
+}
+
 int main() {
+    test_roi_columna_v2_real_config();
+    test_roi_columna_v1_zero_stream_yields_nothing();
+    test_roi_columna_ignores_other_sections();
+    test_roi_columna_ignores_commented_lines();
+    test_roi_columna_rejects_invalid_polygons();
+    test_roi_columna_accepts_spacing_crlf_and_inline_comment();
+    test_roi_columna_last_valid_line_wins();
     test_alert_cooldown_seconds_parsing();
     test_replace_all_replaces_every_occurrence();
     test_roi_stream_ids_reads_group_headers_only();

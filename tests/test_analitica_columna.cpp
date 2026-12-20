@@ -327,6 +327,88 @@ static void test_reiniciar_clears_fixed_reference() {
     std::printf("  done\n");
 }
 
+// ---- Phase 3: caller-supplied ROI polygon (config-driven) --------------------
+
+// Jetson02 v2 stream-0 polygon from analytics/v2/config_nvdsanalytics.txt. Far from ROI_CAM0 (x 1120..1450).
+static const std::vector<PuntoROI> ROI_JETSON02_CAM0 = {{405, 520}, {585, 410}, {715, 475}, {515, 600}};
+
+// Overwrites the rectangle [x0, x1) x [y0, y1) with the textured object pattern.
+static void paint_patch(std::vector<uint8_t>& frame, int x0, int x1, int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            for (int c = 0; c < 3; ++c) {
+                frame[(size_t)y * PITCH + (size_t)x * 3 + c] = (uint8_t)(40 + hash_pixel(x, y, c, 0x3C3Cu) % 100);
+            }
+        }
+    }
+}
+
+// Mirrors the call site after the change: bbox of the polygon, polygon passed as the optional argument.
+static ResultadoColumna evaluate_poligono(int cam, const std::vector<uint8_t>& frame, const std::vector<PuntoROI>& roi) {
+    int rx_min, ry_min, rx_max, ry_max;
+    obtener_limites_roi(roi, rx_min, ry_min, rx_max, ry_max);
+    std::vector<uint8_t> copy(frame);
+    return calcular_cambio_base_columna(cam, copy.data(), PITCH, rx_min, ry_min, rx_max, ry_max, nullptr, &roi);
+}
+
+static void test_custom_polygon_detects_object_inside_it() {
+    std::printf("[polygon] Jetson02 v2 stream-0 polygon is sampled and an object inside it is flagged\n");
+    std::vector<uint8_t> frame;
+    reiniciar_fondo_columna(0);
+    render(frame, Scene{});
+    evaluate_poligono(0, frame, ROI_JETSON02_CAM0);  // first call learns the empty floor
+
+    paint_patch(frame, 480, 660, 460, 560);         // textured object centred in the polygon
+    ResultadoColumna r1 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(r1.score >= 0.15, "custom polygon: object sample 1 must be a candidate (score >= 0.15)");
+    CHECK(!r1.obstruida, "custom polygon: object sample 1 must not be obstructed yet");
+    ResultadoColumna r2 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(!r2.obstruida, "custom polygon: object sample 2 must not be obstructed yet");
+    ResultadoColumna r3 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(r3.obstruida, "custom polygon: object sample 3 must set obstructed");
+    std::printf("  done\n");
+}
+
+static void test_default_roi_has_no_valid_samples_inside_jetson02_bbox() {
+    std::printf("[polygon] old default ROI_CAM0 with the Jetson02 bbox: no valid sample, the same object is never flagged\n");
+    std::vector<uint8_t> frame;
+    reiniciar_fondo_columna(0);
+    render(frame, Scene{});
+    int rx_min, ry_min, rx_max, ry_max;
+    obtener_limites_roi(ROI_JETSON02_CAM0, rx_min, ry_min, rx_max, ry_max);
+    std::vector<uint8_t> copy(frame);
+    calcular_cambio_base_columna(0, copy.data(), PITCH, rx_min, ry_min, rx_max, ry_max);  // no polygon: ROI_CAM0
+
+    paint_patch(frame, 480, 660, 460, 560);
+    for (int i = 0; i < 5; ++i) {
+        std::vector<uint8_t> c2(frame);
+        ResultadoColumna r = calcular_cambio_base_columna(0, c2.data(), PITCH, rx_min, ry_min, rx_max, ry_max);
+        CHECK(r.score == 0.0, "default ROI with foreign bbox must evaluate no block (score 0)");
+        CHECK(!r.obstruida, "default ROI with foreign bbox must never obstruct");
+    }
+    std::printf("  done\n");
+}
+
+static void test_fixed_reference_uses_custom_polygon() {
+    std::printf("[polygon] fijar_referencia_columna with a polygon: object present at start is flagged at sample 3\n");
+    std::vector<uint8_t> frame;
+    reiniciar_fondo_columna(0);
+    render(frame, Scene{});
+    int rx_min, ry_min, rx_max, ry_max;
+    obtener_limites_roi(ROI_JETSON02_CAM0, rx_min, ry_min, rx_max, ry_max);
+    std::vector<uint8_t> copy(frame);
+    fijar_referencia_columna(0, copy.data(), PITCH, rx_min, ry_min, rx_max, ry_max, &ROI_JETSON02_CAM0);
+
+    paint_patch(frame, 480, 660, 460, 560);
+    ResultadoColumna r1 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(r1.score >= 0.15, "fixed custom polygon: first call must evaluate the object (score >= 0.15)");
+    ResultadoColumna r2 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(!r2.obstruida, "fixed custom polygon: object sample 2 must not be obstructed yet");
+    ResultadoColumna r3 = evaluate_poligono(0, frame, ROI_JETSON02_CAM0);
+    CHECK(r3.obstruida, "fixed custom polygon: object sample 3 must set obstructed");
+    std::printf("  done\n");
+}
+
 int main() {
     test_illumination_no_false_positives();
     test_object_persistence_and_no_absorption();
@@ -336,6 +418,9 @@ int main() {
     test_fixed_reference_illumination_stays_clean();
     test_person_mask_indeterminate_keeps_streak();
     test_reiniciar_clears_fixed_reference();
+    test_custom_polygon_detects_object_inside_it();
+    test_default_roi_has_no_valid_samples_inside_jetson02_bbox();
+    test_fixed_reference_uses_custom_polygon();
 
     std::printf("\n%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -70,8 +70,12 @@ Copy `.env.example` to `.env` and fill in your values. `.env` is gitignored.
 - A camera without a group in that config still runs PPE detection (helmets, sleeves). The
   application adds a no-ROI group for it in the generated copy: a zero polygon with `enable=1`
   and `class-id=0`. The polygon matches nothing, so no ROI events are produced.
-- The column check (the 10-second `COLUMNA` probe) runs only for cameras 0 and 1, the only ones
-  with a certified column ROI. Other cameras skip it.
+- The column check (the 10-second `COLUMNA` probe) runs only for cameras 0 and 1. Other cameras skip it.
+- The column polygon for cameras 0 and 1 is the `roi-columna=` line in their `[roi-filtering-stream-N]`
+  group of the active analytics config. The same polygon drives the detector and the JPEG crop sent
+  to Azure. Commented lines, other sections, and polygons with fewer than 3 points, an odd number of
+  coordinates, non-numeric values or zero area are ignored. A camera without a valid polygon skips the
+  column check and the startup log says so. Startup logs the polygon used for each column channel.
 - Telemetry camera ids are `557 + (n-1)`: camera 1 is 557 and camera 2 is 558, as before.
 - The tiler grid is `cols = ceil(sqrt(CAMERA_COUNT))`, `rows = ceil(CAMERA_COUNT / cols)`. Two cameras
   give 1x2, the layout used so far. The output stays 1920x1080.
