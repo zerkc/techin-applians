@@ -3,3 +3,5 @@
 build/
 clips/
 detections/
+modelos*.zip
+.DS_Store
