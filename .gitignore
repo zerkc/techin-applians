@@ -1,3 +1,5 @@
 *\(copy\)
 .env
 build/
+clips/
+detections/

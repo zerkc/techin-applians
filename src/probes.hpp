@@ -140,8 +140,9 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             int cam_id = telemetry_camera_id(canal->indice, es_jetson01);
             int flag = 30;
             if (frame_bgr_data != NULL) {
-                double delta = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
-                if (delta > 0.5 && delta < 25.0) flag = 31;
+                ResultadoColumna r = calcular_cambio_base_columna(canal->indice, frame_bgr_data, pitch, rx_min, ry_min, rx_max, ry_max);
+                double delta = r.score;
+                flag = r.obstruida ? 31 : 30;
 
                 int mi_codigo_columna = (flag == 31) ? 5 : 6;
                 std::cout << "📢 [REGLA COLUMNA] Cam: " << cam_id << " -> "
