@@ -13,6 +13,7 @@
 #include "guardar_jpeg.hpp"
 #include "env_config.hpp"
 #include "align_capture.hpp"
+#include "roi_mapping.hpp"
 
 // Algoritmo local integrado de máxima velocidad
 static std::string codificar_base64_probes(const unsigned char* data, size_t input_length) {
@@ -81,6 +82,16 @@ static void set_column_rois (const std::map<int, std::vector<std::pair<int, int>
             std::cout << " " << it->second[k].first << "," << it->second[k].second;
         }
         std::cout << std::endl;
+        std::vector<std::pair<int, int>> mosaic = roi_config_to_mosaic(it->second, indice, camera_count, 1920, 1080);
+        if (mosaic.empty()) {
+            std::cout << "[CONFIG] CAMERA_" << (indice + 1) << " column check skipped: ROI cannot be mapped into the mosaic" << std::endl;
+            continue;
+        }
+        std::cout << "[CONFIG] CAMERA_" << (indice + 1) << " column ROI in mosaic (tile of 1920x1080):";
+        for (size_t k = 0; k < mosaic.size(); ++k) {
+            std::cout << " " << mosaic[k].first << "," << mosaic[k].second;
+        }
+        std::cout << std::endl;
     }
 }
 
@@ -92,10 +103,14 @@ static std::vector<CanalColumna> canales_columna (bool es_jetson01) {
     for (int indice = 0; indice < 2; ++indice) {
         std::map<int, std::vector<std::pair<int, int>>>::const_iterator it = g_column_rois.find(indice);
         if (it == g_column_rois.end()) continue;  // no valid polygon: this camera skips the column check
+        // roi-columna is in the camera's 1920x1080 space: it is scaled into the camera's tile here, once.
+        // The detector, the Azure crop and the ALIGN drawing all read canal.roi, so they share the mosaic polygon.
+        std::vector<std::pair<int, int>> mosaic = roi_config_to_mosaic(it->second, indice, g_camera_count, 1920, 1080);
+        if (mosaic.empty()) continue;  // invalid tile or polygon: this camera skips the column check
         CanalColumna canal;
         canal.indice = indice;
-        for (size_t k = 0; k < it->second.size(); ++k) {
-            canal.roi.push_back(PuntoROI{it->second[k].first, it->second[k].second});
+        for (size_t k = 0; k < mosaic.size(); ++k) {
+            canal.roi.push_back(PuntoROI{mosaic[k].first, mosaic[k].second});
         }
         canal.etiqueta = es_jetson01 ? etiquetas_jetson01[indice] : etiquetas_resto[indice];
         canales.push_back(canal);

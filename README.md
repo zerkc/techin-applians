@@ -121,9 +121,10 @@ Build it there with `make` (the default target produces `bin/techint_app_refined
 - The no-ROI group uses a zero polygon. This is the same approach the v1 config used for a
   camera without ROI. It has not been checked on hardware yet. If nvdsanalytics rejects it,
   change `envcfg::with_default_roi_groups` in `src/env_config.hpp` to emit `enable=0`.
-- The column ROI coordinates are in tiler-mosaic space for the 1x2 layout. Adding cameras
-  changes the tile positions, so the column check for cameras 0 and 1 may no longer match the
-  scene when `CAMERA_COUNT` is greater than 2.
+- The column ROI coordinates in `roi-columna=` are per-camera 1920x1080 coordinates, the same space as
+  nvdsanalytics `config-width` and `config-height`. The application scales them into each camera's tile
+  of the mosaic for any `CAMERA_COUNT`, so the detector, the Azure crop and the ALIGN images use the same
+  area. Only the v2 analytics config has been verified with align images (1x2 layout); v1 is untested.
 - Event snapshots are written to `/workspace/techint_epp/events/`. This path is not yet driven by `APP_ROOT`.
 
 ## Benchmark (make bench)
