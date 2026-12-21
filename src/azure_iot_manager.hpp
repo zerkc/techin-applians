@@ -114,7 +114,7 @@ public:
         else if (frame_num == 11) tipo_evento_validado = "PERSONA CON MANGAS CORTAS";
         else if (frame_num == 21) tipo_evento_validado = "PERSONA CON MANGAS LARGAS";
         else if (frame_num == 5)  tipo_evento_validado = "COLUMNA OBSTRUIDA";
-        else if (frame_num == 6)  tipo_evento_validado = "COLUMNA CON OBSTRUCCION";
+        else if (frame_num == 6)  tipo_evento_validado = "COLUMNA MONITOREO";
 
         std::string fecha_hora_utc = obtener_timestamp_utc();
 
