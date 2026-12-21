@@ -32,7 +32,7 @@ A zombie process looks healthy from outside: no events, no Azure, no buzzer, and
 
 ## Tasks
 - [x] T1 (delegated: new header + tests + env + docs) Pure CameraWatchdog + env parsing (RTSP_STALL_SECONDS, RTSP_GIVEUP_SECONDS) + host tests.
-- [ ] T2 (delegated: main.cpp wiring, not compilable on host) Bus watch + logs, frame probes, branch restart, give-up exit.
+- [x] T2 (implemented, device validation PENDING; main.cpp not compilable on host) Bus watch + logs, frame probes, branch restart, give-up exit.
 
 ## Acceptance criteria
 - Host tests pass for the watchdog and the env parsing.
@@ -45,4 +45,4 @@ A zombie process looks healthy from outside: no events, no Azure, no buzzer, and
 - On device: `make refined` and a camera disconnect test.
 
 ## Next step
-Launch `implement` for T1.
+Build on the Jetson (make refined) and run the on-device checks in the T2 report.

@@ -48,6 +48,8 @@ handled the same way.
 
 To check it on a Jetson with the Nano plugged in, set `BUZZER_ENABLED=1` and run `make test-buzzer`. It runs the unit tests, then `tools/probar_buzzer.cpp`: port access, a dead-letter check against a missing port (needs no hardware), silent codes, and the three sounds (listen for 3 different patterns). Exit code 0 means the automatic checks passed; the sound itself is a manual check.
 
+`RTSP_STALL_SECONDS` and `RTSP_GIVEUP_SECONDS` control camera recovery (not active in `ALIGN_MODE`). Every GStreamer bus `ERROR`, `WARNING` and `EOS` is logged as a `[RTSP]` line with the camera (`cam=<n>`, 1-based, or `unknown` when the element is not a camera branch) and the element name; RTSP URLs are replaced by `<rtsp-url>` in these lines. A camera with no frame for `RTSP_STALL_SECONDS` (default 15), or one that reports an `ERROR`, gets only its own branch (`src`, `depay`, `parse`, `dec`) set to NULL and back to PLAYING; the other cameras keep running. An `ERROR` restarts a camera only if it was not restarted within the last stall window, and repeated stall restarts of the same camera wait longer each time, up to 8 times the stall window. If no camera produces a frame for `RTSP_GIVEUP_SECONDS` (default 300, `0` disables it), the application logs the reason and exits with code 2, so a supervisor can restart it.
+
 A missing `CAMERA_<n>_URL` stops the application at startup with an error that names the variable.
 An invalid `CAMERA_COUNT`, an invalid `ALERT_COOLDOWN_SECONDS` (negative or not an integer) or an unknown value for a boolean setting also stops it with an error.
 The application never prints RTSP URLs because they contain credentials.

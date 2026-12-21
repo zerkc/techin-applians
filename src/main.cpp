@@ -3,6 +3,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
+#include <atomic>
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -20,6 +22,7 @@
 #include "fps_meter.hpp"
 #include "buzzer.hpp"
 #include "debug_flag.hpp"
+#include "camera_watchdog.hpp"
 
 static GMainLoop *loop = NULL;
 
@@ -137,6 +140,183 @@ static gboolean bench_report_tick (gpointer user_data) {
     return TRUE;
 }
 
+// ---- Stream watchdog, bus watch and per-camera recovery (RTSP_STALL_SECONDS / RTSP_GIVEUP_SECONDS) ----
+// The decisions live in src/camera_watchdog.hpp; this part feeds it frames and acts on its decisions.
+// Main thread only, except stream_frame_probe, which runs on streaming threads and only calls on_frame().
+// Published (non-NULL) only after the pipeline is PLAYING, and read from streaming threads, so it is atomic.
+static std::atomic<watchdog::CameraWatchdog *> g_stream_watchdog(NULL);
+static int g_exit_code = 0;  // 2 after give-up; run_app() returns it
+
+// Per-camera handles and settings, indexed by the 0-based camera index. Filled by run_app() once the pipeline is built.
+struct StreamState {
+    std::vector<GstElement *> srcs, depays, parses, decs;
+    std::vector<GstPad *> mux_sinks;         // nvstreammux sink_<i> request pads: owned refs, never re-requested
+    std::vector<long long> last_restart_ms;  // steady clock of the last restart per camera
+    std::vector<std::string> urls;           // replaced in log lines: RTSP URLs carry credentials
+    long long stall_ms = 0;
+    int giveup_seconds = 0;
+};
+static StreamState g_stream;
+
+static long long monotonic_ms () {
+    std::chrono::steady_clock::duration since_epoch = std::chrono::steady_clock::now().time_since_epoch();
+    return (long long) std::chrono::duration_cast<std::chrono::milliseconds> (since_epoch).count();
+}
+
+// Frame probe on each decoder src pad (user_data = 0-based camera index). It runs for every frame, so it never logs.
+static GstPadProbeReturn stream_frame_probe (GstPad *pad, GstPadProbeInfo *info, gpointer user_data) {
+    (void) pad; (void) info;
+    watchdog::CameraWatchdog *wd = g_stream_watchdog.load ();
+    if (wd) wd->on_frame (GPOINTER_TO_INT (user_data), monotonic_ms ());
+    return GST_PAD_PROBE_OK;
+}
+
+// "src2", "depay2", "parse2" or "dec2" -> 0-based camera index 1. Returns -1 for any other name or an out-of-range number.
+static int camera_from_element_name (const char *name) {
+    if (!name) return -1;
+    static const char *prefixes[] = { "src", "depay", "parse", "dec" };
+    std::string element(name);
+    for (size_t p = 0; p < sizeof (prefixes) / sizeof (prefixes[0]); ++p) {
+        std::string prefix(prefixes[p]);
+        if (element.size() <= prefix.size() || element.compare (0, prefix.size(), prefix) != 0) continue;
+        std::string digits = element.substr (prefix.size());
+        if (digits.size() > 4 || digits.find_first_not_of ("0123456789") != std::string::npos) return -1;
+        int n = std::atoi (digits.c_str());
+        return (n >= 1 && n <= g_camera_count) ? n - 1 : -1;
+    }
+    return -1;
+}
+
+// Walks from the message source up to the pipeline and returns the first camera found, or -1 (logged as cam=unknown).
+static int camera_of_source (GstObject *source) {
+    for (GstObject *obj = source; obj != NULL; obj = GST_OBJECT_PARENT (obj)) {
+        int camera = camera_from_element_name (GST_OBJECT_NAME (obj));
+        if (camera >= 0) return camera;
+    }
+    return -1;
+}
+
+static std::string source_name (GstObject *source) {
+    const char *name = source ? GST_OBJECT_NAME (source) : NULL;
+    return name ? name : "unknown";
+}
+
+// Camera numbers in logs are 1-based, like CAMERA_<n> and the element names.
+static std::string camera_label (int camera) {
+    return camera >= 0 ? std::to_string (camera + 1) : std::string ("unknown");
+}
+
+static std::string redact_urls (std::string text) {
+    for (size_t i = 0; i < g_stream.urls.size(); ++i) {
+        if (!g_stream.urls[i].empty()) text = envcfg::replace_all (text, g_stream.urls[i], "<rtsp-url>");
+    }
+    return text;
+}
+
+// Restarts one camera branch (src, depay, parse, dec) and nothing else. Called from the bus watch and the tick.
+static void restart_camera (int i, const char *reason) {
+    if (i < 0 || i >= static_cast<int> (g_stream.srcs.size())) return;
+    std::cout << "[RTSP] restarting cam=" << camera_label (i) << " (" << reason << ")" << std::endl;
+
+    // NULL goes downstream to upstream, so no element is left running against a stopped neighbour.
+    GstElement *branch[4] = { g_stream.srcs[i], g_stream.depays[i], g_stream.parses[i], g_stream.decs[i] };
+    for (int k = 3; k >= 0; --k) gst_element_set_state (branch[k], GST_STATE_NULL);
+
+    // nvstreammux: a source that sent EOS leaves its sink_<i> pad in EOS, so the restarted buffers could be dropped.
+    // Flush that pad before PLAYING. VALIDATE ON JETSON: this flush sequence is not tested on hardware (no DeepStream here).
+    GstPad *mux_sink = g_stream.mux_sinks[i];
+    if (mux_sink) {
+        gst_pad_send_event (mux_sink, gst_event_new_flush_start ());
+        gst_pad_send_event (mux_sink, gst_event_new_flush_stop (TRUE));
+    }
+
+    // PLAYING goes upstream to downstream. rtspsrc creates its dynamic pad again when it reconnects, and cb_rtspsrc_newpad
+    // links it to depay. gst_element_sync_state_with_parent would also work (the pipeline is PLAYING); an explicit
+    // set_state keeps the order visible.
+    for (int k = 0; k < 4; ++k) {
+        if (gst_element_set_state (branch[k], GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+            std::cout << "[RTSP] cam=" << camera_label (i) << " element=" << GST_OBJECT_NAME (branch[k]) << " refused PLAYING" << std::endl;
+        }
+    }
+
+    g_stream.last_restart_ms[i] = monotonic_ms ();
+    watchdog::CameraWatchdog *wd = g_stream_watchdog.load ();
+    if (wd) wd->on_restart (i, g_stream.last_restart_ms[i]);
+}
+
+// An ERROR restarts a camera only if it was not restarted within the last stall window. A restart can itself post an
+// ERROR; without this guard the branch would restart in a tight loop. Otherwise the watchdog tick decides.
+static bool error_may_restart (int i) {
+    return monotonic_ms () - g_stream.last_restart_ms[i] >= g_stream.stall_ms;
+}
+
+// Logs one ERROR or WARNING with camera, element and message. URLs are redacted. Returns the camera index or -1.
+static int log_error_or_warning (GstMessage *msg) {
+    GError *err = NULL;
+    gchar *debug = NULL;
+    bool is_error = GST_MESSAGE_TYPE (msg) == GST_MESSAGE_ERROR;
+    if (is_error) gst_message_parse_error (msg, &err, &debug);
+    else gst_message_parse_warning (msg, &err, &debug);
+
+    int camera = camera_of_source (msg->src);
+    std::string text = (err && err->message) ? err->message : "no message";
+    std::string details = debug ? debug : "";
+    std::cout << "[RTSP] " << (is_error ? "ERROR" : "WARNING") << " cam=" << camera_label (camera)
+              << " element=" << source_name (msg->src) << " : " << redact_urls (text)
+              << " (" << redact_urls (details) << ")" << std::endl;
+
+    if (err) g_error_free (err);
+    g_free (debug);
+    return camera;
+}
+
+// Bus watch, main thread. An ERROR restarts the camera it came from; WARNING and EOS are logged only.
+// An EOS is not restarted here: no frames follow it, so the watchdog tick treats the silence as a stall.
+static gboolean bus_message_cb (GstBus *bus, GstMessage *msg, gpointer user_data) {
+    (void) bus; (void) user_data;
+    switch (GST_MESSAGE_TYPE (msg)) {
+        case GST_MESSAGE_ERROR: {
+            int camera = log_error_or_warning (msg);
+            if (camera >= 0) {
+                if (error_may_restart (camera)) {
+                    restart_camera (camera, "error on element");
+                } else {
+                    std::cout << "[RTSP] cam=" << camera_label (camera) << " restart deferred: restarted within the stall window, watchdog decides" << std::endl;
+                }
+            }
+            break;
+        }
+        case GST_MESSAGE_WARNING:
+            log_error_or_warning (msg);
+            break;
+        case GST_MESSAGE_EOS:
+            std::cout << "[RTSP] EOS received element=" << source_name (msg->src)
+                      << " cam=" << camera_label (camera_of_source (msg->src)) << std::endl;
+            break;
+        default:
+            break;
+    }
+    return TRUE;
+}
+
+// Main-loop tick, once per second. Restarts a stalled camera, or gives up when no camera produced a frame for the give-up window.
+static gboolean stream_watchdog_tick (gpointer user_data) {
+    (void) user_data;
+    watchdog::CameraWatchdog *wd = g_stream_watchdog.load ();
+    if (!wd) return TRUE;  // not armed yet: keep ticking
+    watchdog::CameraWatchdog::Decision decision = wd->check (monotonic_ms ());
+    if (decision.action == watchdog::CameraWatchdog::Decision::kGiveUp) {
+        std::cout << "[RTSP] no frames from any camera for " << g_stream.giveup_seconds << " s: exiting with code 2" << std::endl;
+        g_exit_code = 2;
+        g_main_loop_quit (loop);
+        return FALSE;
+    }
+    if (decision.action == watchdog::CameraWatchdog::Decision::kRestart) {
+        restart_camera (decision.camera, "no frames for stall window");
+    }
+    return TRUE;
+}
+
 static int run_app () {
     // ---- Settings: real environment > .env > defaults (see src/env_config.hpp) ----
     std::string env_file = envcfg::env_file_path();
@@ -185,6 +365,12 @@ static int run_app () {
     int alert_cooldown = envcfg::alert_cooldown_seconds(cfg, kAlertCooldownDefaultSeconds);
     set_alert_cooldown_seconds(alert_cooldown);
     std::cout << "[CONFIG] ALERT_COOLDOWN_SECONDS=" << alert_cooldown << std::endl;
+
+    // RTSP_STALL_SECONDS (default 15, integer >= 1) and RTSP_GIVEUP_SECONDS (default 300, 0 disables give-up).
+    // A bad value throws here, before the pipeline is built (main prints [FATAL]).
+    int stall_seconds = envcfg::rtsp_stall_seconds (cfg, 15);
+    int giveup_seconds = envcfg::rtsp_giveup_seconds (cfg, 300);
+    std::cout << "[CONFIG] RTSP_STALL_SECONDS=" << stall_seconds << " RTSP_GIVEUP_SECONDS=" << giveup_seconds << std::endl;
 
     // DEBUG=1 (default off) logs the [REGLA COMPILADA] line of debug-only events (cloud codes 20 and 21). Nothing else changes.
     // A non-boolean value throws here (main prints [FATAL]).
@@ -336,7 +522,8 @@ static int run_app () {
         GstPad *mux_sink_pad = gst_element_request_pad_simple (streammux, pad_name.c_str());
         GstPad *dec_src_pad  = gst_element_get_static_pad (decs[i], "src");
         gst_pad_link (dec_src_pad, mux_sink_pad);
-        if (mux_sink_pad) gst_object_unref (mux_sink_pad);
+        // The mux sink pad is kept (its ref is released at cleanup) so a branch restart can flush it without re-requesting it.
+        g_stream.mux_sinks.push_back (mux_sink_pad);
         if (dec_src_pad) gst_object_unref (dec_src_pad);
     }
 
@@ -369,17 +556,61 @@ static int run_app () {
         if (conv_src_pad_final) gst_object_unref (conv_src_pad_final);
     }
 
+    // ---- Stream watchdog: frame probes, bus watch and the one-second tick ----
+    // Not started in ALIGN_MODE: align_setup() quits the loop by itself, so the watchdog would only add restarts or exits there.
+    // BENCH keeps it: bench runs until it is stopped, so a camera without frames still needs recovery.
+    std::unique_ptr<watchdog::CameraWatchdog> stream_watchdog;
+    GstBus *bus = NULL;
+    g_stream.srcs = srcs; g_stream.depays = depays; g_stream.parses = parses; g_stream.decs = decs;
+    g_stream.urls = camera_urls;
+    if (!align_on) {
+        long long start_ms = monotonic_ms ();
+        g_stream.stall_ms = (long long) stall_seconds * 1000;
+        g_stream.giveup_seconds = giveup_seconds;
+        // Starts one stall window in the past, so the first ERROR of each camera may restart it at once.
+        g_stream.last_restart_ms.assign ((size_t) camera_count, start_ms - g_stream.stall_ms);
+
+        for (int i = 0; i < camera_count; ++i) {
+            GstPad *dec_src_pad = gst_element_get_static_pad (decs[i], "src");
+            gst_pad_add_probe (dec_src_pad, GST_PAD_PROBE_TYPE_BUFFER, stream_frame_probe, GINT_TO_POINTER (i), NULL);
+            if (dec_src_pad) gst_object_unref (dec_src_pad);
+        }
+
+        bus = gst_element_get_bus (pipeline);
+        gst_bus_add_watch (bus, bus_message_cb, NULL);
+        g_timeout_add_seconds (1, stream_watchdog_tick, NULL);
+        std::cout << "[RTSP] watchdog armed: stall=" << stall_seconds << "s giveup=" << giveup_seconds
+                  << "s cameras=" << camera_count << std::endl;
+    }
+
     if (bench) {
         g_bench_last_report = std::chrono::steady_clock::now();
         g_timeout_add_seconds (1, bench_report_tick, NULL);
     }
     std::cout << ">>> [PIPELINE CONSAGRADO] Módulo nvdsanalytics encendido de par en par. Inicializando..." << std::endl;
     gst_element_set_state (pipeline, GST_STATE_PLAYING);
+
+    // Armed after PLAYING on purpose: nvinfer can spend minutes building or loading its engines inside set_state,
+    // and that time must not count as camera silence (it would restart every camera as soon as the loop starts).
+    if (!align_on) {
+        stream_watchdog.reset (new watchdog::CameraWatchdog (camera_count, g_stream.stall_ms, (long long) giveup_seconds * 1000, monotonic_ms ()));
+        g_stream_watchdog.store (stream_watchdog.get());
+    }
     g_main_loop_run (loop);
 
+    // Streaming stops first: with the pipeline NULL no probe or bus callback runs, so the raw pointers can be cleared.
     gst_element_set_state (pipeline, GST_STATE_NULL);
+    g_stream_watchdog = NULL;
+    if (bus) {
+        gst_bus_remove_watch (bus);
+        gst_object_unref (bus);
+    }
+    for (size_t i = 0; i < g_stream.mux_sinks.size(); ++i) {
+        if (g_stream.mux_sinks[i]) gst_object_unref (g_stream.mux_sinks[i]);
+    }
+    g_stream = StreamState();
     gst_object_unref (GST_OBJECT (pipeline));
-    return 0;  // GeneratedConfigs removes the temporary config copies here
+    return g_exit_code;  // 0 normally, 2 after give-up; GeneratedConfigs removes the temporary config copies here
 }
 
 int main (int argc, char *argv[]) {
