@@ -19,9 +19,12 @@
 //   - the clock is injected as milliseconds, so tests do not sleep
 //
 // Serial I/O (Linux):
-//   - the port is opened ONCE in start(): O_WRONLY | O_NOCTTY | O_NONBLOCK, termios 9600 8N1 raw
+//   - the port is tried once in start(): O_WRONLY | O_NOCTTY | O_NONBLOCK, termios 9600 8N1 raw.
+//     A failure there is logged and does not stop the worker
+//   - after that the port is opened lazily, only when a notification is due (no idle polling)
+//   - a failed open counts as a failed attempt of that notification, like a failed write
 //   - the Nano resets when the port opens (DTR), so the first write waits 2 s after every open
-//   - a failed write closes the port; the worker reopens it before the next attempt
+//   - a failed write closes the port; the next attempt reopens it
 //   - a worker thread drains the queue, so notify() never blocks the DeepStream probe thread
 //
 // The shared alert cooldown in send_cooldown.hpp gates notify(): the probe calls notify() only
@@ -53,8 +56,6 @@ const long long kBuzzerRetentionMs = 5000;
 const long long kBuzzerRetrySpacingMs = 1000;
 // Wait after every open before the first write: the Nano resets on DTR.
 const long long kBuzzerWarmupMs = 2000;
-// Wait before retrying an open that failed (device missing or unplugged).
-const long long kBuzzerReopenWaitMs = 1000;
 
 // Maps a cloud event code to the byte for the Nano. Returns '\0' when the code does not sound.
 inline char buzzer_byte(int cloud_code) {
@@ -167,14 +168,15 @@ public:
 
     bool enabled() const { return enabled_.load(); }
 
-    // Opens the port once and starts the worker thread. Called only when BUZZER_ENABLED is on.
+    // Tries the port once (the startup diagnostic) and starts the worker thread. Called only when BUZZER_ENABLED is on.
+    // A failed open here does not disable the worker: the port is opened lazily when a notification is due.
     // Without a usable serial API (non-Linux) it logs one line and stays off: no port, no thread.
     void start(const std::string& device) {
 #if defined(__linux__)
         if (enabled_.load()) return;
         device_ = device;
         stop_.store(false);
-        // A failed open is logged by open_port(); the worker retries before each notification.
+        // A failed open is logged by open_port(); the worker tries again when a notification is due.
         open_port();
         enabled_.store(true);
         worker_ = std::thread(&BuzzerNotifier::worker_loop, this);
@@ -264,42 +266,39 @@ private:
         return n == 1;
     }
 
+    // Puts a failed notification back for another attempt, or logs that it was dropped.
+    void requeue_or_drop(const BuzzerEntry& entry) {
+        if (queue_.requeue_failed(entry, now_ms())) return;
+        std::cout << "[BUZZER] notification dropped after " << entry.attempts << " attempt(s)" << std::endl;
+    }
+
     // Worker thread: the only user of fd_, so the port needs no lock.
+    // Idle means no open attempts: the port is opened only when a due notification needs it.
     void worker_loop() {
         while (!stop_.load()) {
-            if (fd_ < 0) {
-                if (!open_port()) {
-                    // Without this, expired notifications stay queued while the device is missing.
-                    std::size_t dropped = queue_.drop_expired(now_ms());
-                    if (dropped > 0) {
-                        std::cout << "[BUZZER] " << dropped << " notification(s) dropped: device unavailable" << std::endl;
-                    }
-                    pause(kBuzzerReopenWaitMs);
-                    continue;
-                }
-            }
-
-            long long now = now_ms();
-            if (now < ready_at_ms_) {
-                pause(ready_at_ms_ - now);
-                continue;
-            }
-
             BuzzerEntry entry;
-            if (!queue_.take_due(now, entry)) {
+            if (!queue_.take_due(now_ms(), entry)) {
                 pause(50);
                 continue;
             }
 
+            if (fd_ < 0 && !open_port()) {
+                // The failed open is this notification's attempt: requeue it or drop it.
+                requeue_or_drop(entry);
+                continue;
+            }
+
+            // Any open, including the one in start(), starts a warmup: wait it out before writing.
+            long long now = now_ms();
+            if (now < ready_at_ms_) pause(ready_at_ms_ - now);
+
             if (write_byte(entry.byte)) continue;
 
-            // Write failed: close so the next pass reopens the port, then requeue or drop the notification.
+            // Write failed: close so the next attempt reopens the port, then requeue or drop the notification.
             std::cout << "[BUZZER] write failed on " << device_ << " (attempt " << entry.attempts << " of "
                       << kBuzzerMaxAttempts << ")" << std::endl;
             close_fd();
-            if (!queue_.requeue_failed(entry, now_ms())) {
-                std::cout << "[BUZZER] notification dropped after " << entry.attempts << " attempt(s)" << std::endl;
-            }
+            requeue_or_drop(entry);
         }
     }
 #endif
