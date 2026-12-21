@@ -35,6 +35,7 @@ handled the same way.
 | `CAMERA_COUNT` | `2` | Number of cameras. Must be at least 1. |
 | `CAMERA_<n>_URL` | none | RTSP URL of camera `n`, for `n` from 1 to `CAMERA_COUNT`. Required. |
 | `ALERT_COOLDOWN_SECONDS` | `180` | Alert cooldown in seconds, integer 0 or more. `0` disables it. |
+| `DEBUG` | `false` | `1` logs the `[REGLA COMPILADA]` line of compliant events (codes 20 and 21). They are never sent to Azure or the buzzer, with or without it. |
 | `BUZZER_ENABLED` | `0` | `1` enables the Arduino Nano buzzer. Off: no serial port is opened and no thread starts. |
 | `BUZZER_DEVICE` | `/dev/ttyUSB0` | Serial port of the Nano (9600 8N1). Used only when `BUZZER_ENABLED=1`. |
 | `ENV_FILE` | `./.env` | Path of the `.env` file to read. |

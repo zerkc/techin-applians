@@ -88,6 +88,12 @@ inline int cloud_code(int rule_code) {
     }
 }
 
+// Debug-only rule codes: compliant events (1 = helmet on, 4 = long sleeves), cloud codes 20 and 21.
+// They are logged only when DEBUG=true and never reach cooldown, buzzer, snapshot or Azure.
+inline bool is_debug_only(int rule_code) {
+    return rule_code == 1 || rule_code == 4;
+}
+
 // Every (person, accessory) pair that intersects and maps to a rule code 1..4.
 // Order: persons in input order, then accessories in input order.
 // Persons below kMinPersonConfidencePct produce no events.

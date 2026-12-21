@@ -165,6 +165,28 @@ static void test_same_accessory_matches_several_persons() {
     assert(ev[1].person_index == 1 && ev[1].accessory_index == 0 && ev[1].rule_code == 4);
 }
 
+static void test_is_debug_only_rule_codes() {
+    assert(is_debug_only(1) == true);   // PERSONA CON CASCO (cloud 20): compliant, debug only
+    assert(is_debug_only(4) == true);   // PERSONA CON MANGAS LARGAS (cloud 21): compliant, debug only
+    assert(is_debug_only(2) == false);  // PERSONA SIN CASCO (cloud 10): infraction
+    assert(is_debug_only(3) == false);  // PERSONA CON MANGAS CORTAS (cloud 11): infraction
+    assert(is_debug_only(0) == false);  // no rule
+    assert(is_debug_only(5) == false);  // outside 1..4
+}
+
+static void test_debug_only_matches_cloud_codes_20_and_21() {
+    // Every local rule code is debug-only exactly when its cloud code is 20 or 21.
+    for (int rule_code = 1; rule_code <= 4; ++rule_code) {
+        int cloud = cloud_code(rule_code);
+        bool debug_only_cloud = (cloud == 20 || cloud == 21);
+        assert(is_debug_only(rule_code) == debug_only_cloud);
+    }
+    assert(cloud_code(1) == 20 && is_debug_only(1));
+    assert(cloud_code(4) == 21 && is_debug_only(4));
+    assert(cloud_code(2) == 10 && !is_debug_only(2));
+    assert(cloud_code(3) == 11 && !is_debug_only(3));
+}
+
 int main() {
     test_rule_for_maps_helmet_and_sleeves();
     test_rule_for_unmapped_pairs_have_no_code();
@@ -179,6 +201,8 @@ int main() {
     test_one_person_with_several_accessories_keeps_accessory_order();
     test_several_persons_keep_person_order_first();
     test_same_accessory_matches_several_persons();
+    test_is_debug_only_rule_codes();
+    test_debug_only_matches_cloud_codes_20_and_21();
     std::printf("test_ppe_rules: all tests passed\n");
     return 0;
 }

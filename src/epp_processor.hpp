@@ -16,6 +16,7 @@
 #include "buzzer.hpp"
 #include "azure_iot_manager.hpp"
 #include "ppe_rules.hpp"
+#include "debug_flag.hpp"
 
 // Bounding box of a DeepStream object, with the same integer truncation the rules have always used.
 static ppe::Box box_from_object(const NvDsObjectMeta *obj_meta) {
@@ -89,8 +90,14 @@ static void evaluar_detecciones_gabinete(int camara_id, NvDsFrameMeta *frame_met
         int p_right = persona.box.right;
         int p_bottom = persona.box.bottom;
 
-        std::cout << "🔍 [REGLA COMPILADA] Cam: " << camara_id << " | ID Operario: " << track_id_operario
-                  << " -> " << rule.message << " | Conf: " << acc.confidence_pct << "%" << std::endl;
+        // Debug-only events (compliant: codes 20/21) log their rule line only with DEBUG=true, and never reach
+        // the cooldown, buzzer, snapshot or Azure send below.
+        const bool debug_only = ppe::is_debug_only(rule.code);
+        if (!debug_only || debug_enabled()) {
+            std::cout << "🔍 [REGLA COMPILADA] Cam: " << camara_id << " | ID Operario: " << track_id_operario
+                      << " -> " << rule.message << " | Conf: " << acc.confidence_pct << "%" << std::endl;
+        }
+        if (debug_only) continue;
 
         // Gate BEFORE the JPEG write, so a blocked event writes no snapshot and sends nothing.
         // Key = camera + tracker + cloud event code (the same code Azure receives as frameNro).

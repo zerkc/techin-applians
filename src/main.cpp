@@ -19,6 +19,7 @@
 #include "probes.hpp"
 #include "fps_meter.hpp"
 #include "buzzer.hpp"
+#include "debug_flag.hpp"
 
 static GMainLoop *loop = NULL;
 
@@ -184,6 +185,12 @@ static int run_app () {
     int alert_cooldown = envcfg::alert_cooldown_seconds(cfg, kAlertCooldownDefaultSeconds);
     set_alert_cooldown_seconds(alert_cooldown);
     std::cout << "[CONFIG] ALERT_COOLDOWN_SECONDS=" << alert_cooldown << std::endl;
+
+    // DEBUG=1 (default off) logs the [REGLA COMPILADA] line of debug-only events (cloud codes 20 and 21). Nothing else changes.
+    // A non-boolean value throws here (main prints [FATAL]).
+    bool debug_on = cfg.get_bool("DEBUG", false);
+    set_debug_enabled(debug_on);
+    std::cout << "[CONFIG] DEBUG=" << (debug_on ? 1 : 0) << std::endl;
 
     // BUZZER_ENABLED=1 (default off) starts the Arduino Nano buzzer on BUZZER_DEVICE (default /dev/ttyUSB0).
     // Off means no serial port is opened and no thread is started. A non-boolean value throws here (main prints [FATAL]).
