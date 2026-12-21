@@ -347,6 +347,26 @@ inline int alert_cooldown_seconds(const Config& cfg, int fallback) {
     return seconds;
 }
 
+// RTSP_STALL_SECONDS: integer >= 1. A camera with no frame for this long is restarted. Unset or empty gives `fallback`.
+// Throws std::runtime_error naming the key for a non-integer, zero or negative value.
+inline int rtsp_stall_seconds(const Config& cfg, int fallback) {
+    int seconds = cfg.get_int("RTSP_STALL_SECONDS", fallback);
+    if (seconds < 1) {
+        throw std::runtime_error("RTSP_STALL_SECONDS must be 1 or more, got " + std::to_string(seconds));
+    }
+    return seconds;
+}
+
+// RTSP_GIVEUP_SECONDS: integer >= 0 (0 disables give-up). Unset or empty gives `fallback`.
+// Throws std::runtime_error naming the key for a non-integer or a negative value.
+inline int rtsp_giveup_seconds(const Config& cfg, int fallback) {
+    int seconds = cfg.get_int("RTSP_GIVEUP_SECONDS", fallback);
+    if (seconds < 0) {
+        throw std::runtime_error("RTSP_GIVEUP_SECONDS must be 0 or more, got " + std::to_string(seconds));
+    }
+    return seconds;
+}
+
 }  // namespace envcfg
 
 #endif  // ENV_CONFIG_HPP

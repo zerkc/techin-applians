@@ -156,6 +156,35 @@ static void test_alert_cooldown_seconds_parsing() {
     assert(throws_with([&] { envcfg::alert_cooldown_seconds(Config::from_text("ALERT_COOLDOWN_SECONDS=1.5\n"), 180); }, "ALERT_COOLDOWN_SECONDS"));
 }
 
+static void test_rtsp_stall_seconds_parsing() {
+    unsetenv("RTSP_STALL_SECONDS");
+    // Unset and empty fall back to the caller's default (15).
+    assert(envcfg::rtsp_stall_seconds(Config::from_text(""), 15) == 15);
+    assert(envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=\n"), 15) == 15);
+    // Valid integers from 1 up.
+    assert(envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=1\n"), 15) == 1);
+    assert(envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=30\n"), 15) == 30);
+    // Zero, negative, non-integer and garbage values are startup errors that name the key.
+    assert(throws_with([&] { envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=0\n"), 15); }, "RTSP_STALL_SECONDS"));
+    assert(throws_with([&] { envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=-5\n"), 15); }, "RTSP_STALL_SECONDS"));
+    assert(throws_with([&] { envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=abc\n"), 15); }, "RTSP_STALL_SECONDS"));
+    assert(throws_with([&] { envcfg::rtsp_stall_seconds(Config::from_text("RTSP_STALL_SECONDS=1.5\n"), 15); }, "RTSP_STALL_SECONDS"));
+}
+
+static void test_rtsp_giveup_seconds_parsing() {
+    unsetenv("RTSP_GIVEUP_SECONDS");
+    // Unset and empty fall back to the caller's default (300).
+    assert(envcfg::rtsp_giveup_seconds(Config::from_text(""), 300) == 300);
+    assert(envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=\n"), 300) == 300);
+    // 0 is valid and disables give-up; positive integers are accepted.
+    assert(envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=0\n"), 300) == 0);
+    assert(envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=600\n"), 300) == 600);
+    // Negative, non-integer and garbage values are startup errors that name the key.
+    assert(throws_with([&] { envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=-1\n"), 300); }, "RTSP_GIVEUP_SECONDS"));
+    assert(throws_with([&] { envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=abc\n"), 300); }, "RTSP_GIVEUP_SECONDS"));
+    assert(throws_with([&] { envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=1.5\n"), 300); }, "RTSP_GIVEUP_SECONDS"));
+}
+
 static void test_replace_all_replaces_every_occurrence() {
     assert(envcfg::replace_all("@APP_ROOT@/a @APP_ROOT@/b", "@APP_ROOT@", "/workspace") == "/workspace/a /workspace/b");
     assert(envcfg::replace_all("no token here", "@APP_ROOT@", "/x") == "no token here");
@@ -344,6 +373,8 @@ int main() {
     test_roi_columna_accepts_spacing_crlf_and_inline_comment();
     test_roi_columna_last_valid_line_wins();
     test_alert_cooldown_seconds_parsing();
+    test_rtsp_stall_seconds_parsing();
+    test_rtsp_giveup_seconds_parsing();
     test_replace_all_replaces_every_occurrence();
     test_roi_stream_ids_reads_group_headers_only();
     test_tiler_grid_keeps_1x2_for_two_cameras();
