@@ -188,3 +188,27 @@ ffplay rtsp://JETSON_IP:8554/ds-test
 - The generated files contain the camera URLs with their credentials. They stay under `build/`, which is git-ignored. The make output never prints the URLs.
 
 Caveat: this runs `deepstream-app`. It validates the cameras, the models and the ROI areas visually, but it does **not** run the app's own logic: PPE rules, cooldown, Azure telemetry and event snapshots are not active. Use `make run` to test those.
+
+## Align check (make test-align)
+
+`make test-align` checks whether the column ROI lines up with the scene. It builds the app, runs it once
+with `ALIGN_MODE=1`, and exits by itself. It needs no Azure settings.
+
+For each column camera (telemetry ids 557 and 558 with the default two cameras) it writes to `align/`:
+
+- `cam_<id>_tile_roi.jpg`: the camera's tile of the mosaic, with the column ROI polygon drawn on it.
+- `cam_<id>_azure.jpg`: the exact JPEG that would be sent to Azure, which is the bounding box of the polygon.
+
+It also writes `mosaic_roi.jpg`: the full mosaic with every column ROI drawn.
+
+The files are overwritten on each run, so git keeps at most two images per camera plus one mosaic.
+After a run, commit them with `git add align && git commit`.
+
+How to read them:
+
+- In `cam_<id>_tile_roi.jpg` the polygon should sit on the column. If it is beside the column or on
+  another part of the scene, the `roi-columna` coordinates need adjusting.
+- `cam_<id>_azure.jpg` shows the same column, cropped to the polygon's bounding box.
+
+Run it on the Jetson, inside the DeepStream container, with the cameras connected. It cannot run on a Mac.
+Align mode skips PPE detection, Azure and the buzzer.

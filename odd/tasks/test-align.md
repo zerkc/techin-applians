@@ -32,8 +32,8 @@ Give a repeatable visual check so ROI coordinates can be tuned and verified, wit
 - [x] T1 Feature doc + Engram mirror (inline; mirror id 4555)
 - [x] T2 (host test green, ASan/UBSan clean; also has `align_mosaic_path`) `src/align_capture.hpp` pure helpers (tile rect from index/rows/cols, polygon outline draw on BGR copy, fixed file names) + `tests/test_align_capture.cpp` (delegated: implement, multi-file + tests)
 - [x] T3 (host test green + ASan clean; GStreamer glue read-reviewed only, not compiled on macOS; adds AlignProgress, PPE skipped in align mode, ALIGN_DIR resolves against APP_ROOT unless absolute) Align hook in `src/probes.hpp` + env wiring in `src/main.cpp` (delegated: implement)
-- [ ] T4 `Makefile` target `test-align`, README section, `align/.gitkeep` (delegated: implement)
-- [ ] T5 Verify: host tests + syntax/build check available on macOS; hardware run pending on Jetson (delegated: verify)
+- [x] T4 (make -n expands correctly, nothing ignored in align/) `Makefile` target `test-align`, README section, `align/.gitkeep` (delegated: implement)
+- [x] T5 (host test + ASan/UBSan + make -n observed green; hardware run still PENDING on the Jetson) Verify: host tests + syntax/build check available on macOS; hardware run pending on Jetson (delegated: verify)
 
 ## Acceptance criteria
 - Host test for tile rect / polygon draw / file names passes.
@@ -51,4 +51,4 @@ All code tasks `delegated` (trigger: 2+ files, tests required, >20 lines; map es
 None yet.
 
 ## Next step
-T4 delegated to `implement` (Makefile must pass an absolute ALIGN_DIR=$(CURDIR)/align).
+Run `make test-align` on the Jetson (CAMERA_COUNT=2), check the 5 files and that the process exits by itself, then commit `align/`.

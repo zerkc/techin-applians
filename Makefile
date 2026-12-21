@@ -19,6 +19,7 @@
 #   make run-rtsp                        Render and run NVIDIA deepstream-app with RTSP output (view with ffplay; see README)
 #   make render-rtsp                     Render build/rtsp/ only (works on macOS, no DeepStream needed)
 #   make test-buzzer                     Buzzer unit tests, then the Nano sound check (needs BUZZER_ENABLED=1; see README)
+#   make test-align                      Build and run ALIGN_MODE=1: writes align/ (tile + Azure crop per column camera, mosaic ROI), then exits
 #
 # Overrides:
 #   REFINED_SRC=src/main_refined.cpp   work on a copy of main.cpp
@@ -55,7 +56,7 @@ LDFLAGS := -Wl,-rpath,$(DS_LIBDIR) -Wl,-rpath,$(CUDA_ROOT)/lib64
 export LD_LIBRARY_PATH := $(DS_LIBDIR):$(CUDA_ROOT)/lib64:$(LD_LIBRARY_PATH)
 
 .DEFAULT_GOAL := refined
-.PHONY: refined run run-bg bench bench-nobgr run-rtsp render-rtsp test-buzzer logs stop check-env clean-refined refine-help
+.PHONY: refined run run-bg bench bench-nobgr run-rtsp render-rtsp test-buzzer test-align logs stop check-env clean-refined refine-help
 
 refined: $(REFINED_BIN)
 
@@ -124,6 +125,17 @@ test-buzzer: | build
 	$(CXX) -std=$(TEST_STD) -Wall -Wextra -pthread -o build/probar_buzzer tools/probar_buzzer.cpp
 	./build/probar_buzzer
 
+# Align check: ALIGN_MODE=1 captures one tile (with the column ROI drawn) and one Azure crop per column camera,
+# plus the full mosaic with every ROI, into align/ inside the repo so the images can be committed.
+# The app exits by itself. Azure, PPE and the buzzer are not used. Needs the Jetson (cameras, DeepStream).
+test-align: refined check-env
+	ALIGN_MODE=1 ALIGN_DIR='$(CURDIR)/align' ./$(REFINED_BIN)
+	@echo "test-align: files in align/ (overwritten on each run):"
+	@echo "  cam_<id>_tile_roi.jpg   tile of the mosaic with the column ROI drawn (one per column camera)"
+	@echo "  cam_<id>_azure.jpg      exact JPEG that would go to Azure: bounding box of the ROI (one per column camera)"
+	@echo "  mosaic_roi.jpg          full mosaic with every column ROI drawn"
+	@echo "Commit the new images with: git add align && git commit -m 'chore: update align captures'"
+
 logs:
 	tail -f $(LOG_FILE)
 
@@ -144,6 +156,7 @@ refine-help:
 	@echo "  run-rtsp       Render and run deepstream-app with RTSP output (default port 8554; view: ffplay rtsp://JETSON_IP:8554/ds-test)"
 	@echo "  render-rtsp    Render build/rtsp/ only (no DeepStream needed; works on macOS)"
 	@echo "  test-buzzer    Buzzer unit tests, then the Nano check (BUZZER_ENABLED=1 required; listen for 3 patterns)"
+	@echo "  test-align     Build and run ALIGN_MODE=1: captures tile/Azure crops and mosaic_roi.jpg into align/, then exits"
 	@echo "Variables: DS_ROOT=$(DS_ROOT) CUDA_ROOT=$(CUDA_ROOT) CXX=$(CXX) CXXSTD=$(CXXSTD)"
 
 -include $(REFINED_OBJ:.o=.d)
