@@ -207,6 +207,65 @@ inline void align_draw_polygon(std::vector<uint8_t>& bgr, int width, int height,
     }
 }
 
+// ---- Capture progress ------------------------------------------------------
+
+// Tracks which expected column channels (camera indices) have been finished in align mode.
+// A channel is finished once its tile and Azure images were written (or it was skipped with a warning).
+// Indices that are not expected are ignored. With no expected channels, complete() is true at once;
+// the caller decides what to do in that case.
+class AlignProgress {
+public:
+    AlignProgress() {}
+
+    explicit AlignProgress(const std::vector<int>& expected) : expected_(expected) {}
+
+    std::size_t expected_count() const { return expected_.size(); }
+
+    std::size_t finished_count() const {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < expected_.size(); ++i) {
+            if (is_finished(expected_[i])) {
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    bool is_finished(int index) const {
+        return std::find(finished_.begin(), finished_.end(), index) != finished_.end();
+    }
+
+    // Marks an expected channel as finished. Repeated calls and unexpected indices have no effect.
+    void finish(int index) {
+        if (!expects(index) || is_finished(index)) {
+            return;
+        }
+        finished_.push_back(index);
+    }
+
+    // True when every expected channel is finished.
+    bool complete() const { return finished_count() == expected_.size(); }
+
+    // Expected channels that are not finished yet, in the order they were expected.
+    std::vector<int> pending() const {
+        std::vector<int> out;
+        for (std::size_t i = 0; i < expected_.size(); ++i) {
+            if (!is_finished(expected_[i])) {
+                out.push_back(expected_[i]);
+            }
+        }
+        return out;
+    }
+
+private:
+    bool expects(int index) const {
+        return std::find(expected_.begin(), expected_.end(), index) != expected_.end();
+    }
+
+    std::vector<int> expected_;
+    std::vector<int> finished_;
+};
+
 // ---- Fixed capture file names ----------------------------------------------
 
 // Joins a directory and a file name with exactly one '/' between them.

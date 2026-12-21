@@ -11,6 +11,8 @@
 #include "gstnvdsmeta.h"
 #include "analitica_columna.hpp"  
 #include "guardar_jpeg.hpp"
+#include "env_config.hpp"
+#include "align_capture.hpp"
 
 // Algoritmo local integrado de máxima velocidad
 static std::string codificar_base64_probes(const unsigned char* data, size_t input_length) {
@@ -101,6 +103,117 @@ static std::vector<CanalColumna> canales_columna (bool es_jetson01) {
     return canales;
 }
 
+// Bounding box of a column ROI: the crop sent to Azure. Shared by the normal path and ALIGN mode.
+static void canal_bbox (const CanalColumna* canal, int& rx_min, int& ry_min, int& rx_max, int& ry_max) {
+    int min_x = 1920, min_y = 1080, max_x = 0, max_y = 0;
+    for (const auto& p : canal->roi) {
+        if (p.x < min_x) min_x = p.x;
+        if (p.y < min_y) min_y = p.y;
+        if (p.x > max_x) max_x = p.x;
+        if (p.y > max_y) max_y = p.y;
+    }
+    rx_min = min_x; ry_min = min_y; rx_max = max_x; ry_max = max_y;
+}
+
+// ---- ALIGN mode (ALIGN_MODE=1, see make test-align) ----
+// Off by default: align_setup() runs only when ALIGN_MODE is on, and the normal path never reads this state.
+static bool g_align_mode = false;
+static std::string g_align_dir;
+static GMainLoop *g_align_loop = NULL;
+static AlignProgress g_align_progress;
+static bool g_align_finished = false;        // set once the mosaic is written; later buffers do nothing
+static bool g_align_no_frame_warned = false;
+
+// Mosaic-space polygon of a column channel, as pairs for the align helpers.
+static std::vector<std::pair<int, int>> canal_polygon_pairs (const CanalColumna* canal) {
+    std::vector<std::pair<int, int>> poly;
+    for (size_t k = 0; k < canal->roi.size(); ++k) poly.push_back(std::make_pair(canal->roi[k].x, canal->roi[k].y));
+    return poly;
+}
+
+// Enables align mode for the column channels below camera_count that have a valid polygon. Others get a [ALIGN] warning.
+static void align_setup (const std::string &dir, GMainLoop *main_loop, int camera_count) {
+    g_align_mode = true;
+    g_align_dir = dir;
+    g_align_loop = main_loop;
+    std::vector<int> expected;
+    for (int indice = 0; indice < 2 && indice < camera_count; ++indice) {
+        if (g_column_rois.count(indice)) expected.push_back(indice);
+        else std::cout << "[ALIGN] WARNING CAMERA_" << (indice + 1) << ": no column polygon, no capture for it" << std::endl;
+    }
+    g_align_progress = AlignProgress(expected);
+}
+
+// Runs on the main loop (scheduled with g_idle_add, which is safe from the streaming thread): stops run_app so the process exits.
+static gboolean align_quit_idle (gpointer user_data) {
+    (void) user_data;
+    if (g_align_loop) g_main_loop_quit(g_align_loop);
+    return FALSE;
+}
+
+// Writes the ALIGN captures from this frame: per column channel the tile photo and the Azure crop, then, once every
+// channel is done, the full mosaic with all ROIs. Called from the streaming thread for every buffer in align mode.
+static void align_capture_frame (const std::vector<const CanalColumna*>& canales, uint8_t* frame_bgr_data, int pitch,
+                                 int img_width, int img_height, bool es_jetson01) {
+    if (g_align_finished) return;
+    if (frame_bgr_data == NULL) {
+        if (!g_align_no_frame_warned) {
+            g_align_no_frame_warned = true;
+            std::vector<int> pending = g_align_progress.pending();
+            for (size_t i = 0; i < pending.size(); ++i) {
+                std::cout << "[ALIGN] WARNING cam " << telemetry_camera_id(pending[i], es_jetson01) << ": no frame data, no capture yet" << std::endl;
+            }
+        }
+        return;
+    }
+
+    int rows = 1, cols = 1;
+    envcfg::tiler_grid(g_camera_count, rows, cols);
+    for (size_t c = 0; c < canales.size(); ++c) {
+        const CanalColumna* canal = canales[c];
+        if (g_align_progress.is_finished(canal->indice)) continue;
+        int cam_id = telemetry_camera_id(canal->indice, es_jetson01);
+
+        // Tile photo: a copy of the camera's half of the mosaic, with its ROI polygon drawn on it (the probe buffer is read-only).
+        AlignRect tile = align_tile_rect(canal->indice, rows, cols, img_width, img_height);
+        std::vector<uint8_t> tile_bgr = align_copy_tile(frame_bgr_data, pitch, tile);
+        if (tile_bgr.empty()) {
+            std::cout << "[ALIGN] WARNING cam " << cam_id << ": tile outside the mosaic, no capture" << std::endl;
+            g_align_progress.finish(canal->indice);
+            continue;
+        }
+        align_draw_polygon(tile_bgr, tile.w, tile.h, align_polygon_to_tile(canal_polygon_pairs(canal), tile), 3);
+        std::string tile_path = align_tile_path(g_align_dir, cam_id);
+        guardar_jpeg_plano(tile_path, tile_bgr.data(), tile.w, tile.h, tile.w * 3, 0, 0, tile.w, tile.h);
+        std::cout << "[ALIGN] wrote " << tile_path << " (tile ROI, cam " << cam_id << ")" << std::endl;
+
+        // Azure image: the exact crop the normal path sends (same bbox, same pitch, no drawing).
+        int rx_min, ry_min, rx_max, ry_max;
+        canal_bbox(canal, rx_min, ry_min, rx_max, ry_max);
+        std::string azure_path = align_azure_path(g_align_dir, cam_id);
+        guardar_jpeg_plano(azure_path, frame_bgr_data, img_width, img_height, pitch, rx_min, ry_min, rx_max - rx_min, ry_max - ry_min);
+        std::cout << "[ALIGN] wrote " << azure_path << " (azure crop, cam " << cam_id << ")" << std::endl;
+
+        g_align_progress.finish(canal->indice);
+    }
+    if (!g_align_progress.complete()) return;
+
+    // Every column channel is captured: the full mosaic with all column ROIs drawn.
+    std::vector<uint8_t> mosaic = align_copy_tile(frame_bgr_data, pitch, AlignRect{0, 0, img_width, img_height});
+    if (!mosaic.empty()) {
+        for (size_t c = 0; c < canales.size(); ++c) {
+            align_draw_polygon(mosaic, img_width, img_height, canal_polygon_pairs(canales[c]), 3);
+        }
+        std::string mosaic_path = align_mosaic_path(g_align_dir);
+        guardar_jpeg_plano(mosaic_path, mosaic.data(), img_width, img_height, img_width * 3, 0, 0, img_width, img_height);
+        std::cout << "[ALIGN] wrote " << mosaic_path << " (full mosaic, all column ROIs)" << std::endl;
+    }
+
+    g_align_finished = true;
+    std::cout << "[ALIGN] done, files in " << g_align_dir << std::endl;
+    g_idle_add(align_quit_idle, NULL);
+}
+
 static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadProbeInfo * info, gpointer u_data) {
     GstBuffer *buf = (GstBuffer *) info->data; GstMapInfo map;
     if (gst_buffer_map (buf, &map, GST_MAP_READ)) { 
@@ -137,6 +250,15 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             std::cout << std::endl;
         }
 
+        // ALIGN mode (make test-align): one capture per column camera from this frame, then the app exits.
+        // Returns before PPE detection (its event snapshots go to /workspace/techint_epp/events), before the 10 s
+        // column check, the cooldown gate, the buzzer and any Azure send.
+        if (g_align_mode) {
+            align_capture_frame(canales, frame_bgr_data, pitch, img_width, img_height, es_jetson01);
+            gst_buffer_unmap(buf, &map);
+            return GST_PAD_PROBE_OK;
+        }
+
         // PPE detection runs for every camera, with or without a ROI.
         int idx_f = 0;
         for (NvDsFrameMetaList *l_frame = batch_meta->frame_meta_list; l_frame != NULL; l_frame = l_frame->next) {
@@ -162,14 +284,8 @@ static GstPadProbeReturn analytics_src_pad_buffer_probe (GstPad * pad, GstPadPro
             if (tiempo_actual - ultimo_envio < 10) continue;
             ultimo_envio = tiempo_actual;
 
-            int min_x = 1920, min_y = 1080, max_x = 0, max_y = 0;
-            for (const auto& p : canal->roi) {
-                if (p.x < min_x) min_x = p.x;
-                if (p.y < min_y) min_y = p.y;
-                if (p.x > max_x) max_x = p.x;
-                if (p.y > max_y) max_y = p.y;
-            }
-            int rx_min = min_x, ry_min = min_y, rx_max = max_x, ry_max = max_y;
+            int rx_min, ry_min, rx_max, ry_max;
+            canal_bbox(canal, rx_min, ry_min, rx_max, ry_max);
 
             int cam_id = telemetry_camera_id(canal->indice, es_jetson01);
             int flag = 30;

@@ -2,6 +2,7 @@
 #include <glib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -159,6 +160,25 @@ static int run_app () {
               << " ANALYTICS_VERSION=" << analytics_version << " CAMERA_COUNT=" << camera_count << std::endl;
     if (!cfg.file_loaded()) std::cout << "[CONFIG] no .env file at " << env_file << "; using environment only" << std::endl;
 
+    // ALIGN_MODE=1 (make test-align, default off): one tile + Azure crop per column camera from the first valid mosaic
+    // frame, then the full mosaic, then the app exits by itself. Azure and the buzzer are forced off. The column probe
+    // is required, so BENCH_NOBGR (which removes it) is rejected. ALIGN_DIR is relative to APP_ROOT unless absolute.
+    bool align_on = cfg.get_bool("ALIGN_MODE", false);
+    std::string align_dir;
+    if (align_on) {
+        if (cfg.get_string("BENCH_NOBGR", "") == "1") {
+            throw std::runtime_error("ALIGN_MODE=1 cannot be combined with BENCH_NOBGR=1: align needs the column probe, which BENCH_NOBGR removes");
+        }
+        std::string dir = cfg.get_string("ALIGN_DIR", "align");
+        if (dir.empty()) dir = "align";
+        if (dir[0] != '/') dir = app_root + "/" + dir;
+        struct stat st;
+        bool is_dir = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+        if (!is_dir && mkdir(dir.c_str(), 0755) != 0) throw std::runtime_error("cannot create ALIGN_DIR " + dir);
+        align_dir = dir;
+        std::cout << "[CONFIG] ALIGN_MODE=1 ALIGN_DIR=" << align_dir << ": Azure off, buzzer off, one capture per column camera then exit" << std::endl;
+    }
+
     // ALERT_COOLDOWN_SECONDS: the same camera + tracker + event code is blocked for this window in every alert path.
     // 0 disables it. A negative or non-integer value throws here, before the pipeline is built (main prints [FATAL]).
     int alert_cooldown = envcfg::alert_cooldown_seconds(cfg, kAlertCooldownDefaultSeconds);
@@ -167,7 +187,7 @@ static int run_app () {
 
     // BUZZER_ENABLED=1 (default off) starts the Arduino Nano buzzer on BUZZER_DEVICE (default /dev/ttyUSB0).
     // Off means no serial port is opened and no thread is started. A non-boolean value throws here (main prints [FATAL]).
-    bool buzzer_on = cfg.get_bool("BUZZER_ENABLED", false);
+    bool buzzer_on = !align_on && cfg.get_bool("BUZZER_ENABLED", false);
     std::string buzzer_device = cfg.get_string("BUZZER_DEVICE", "/dev/ttyUSB0");
     if (buzzer_on) {
         std::cout << "[CONFIG] BUZZER_ENABLED=1 BUZZER_DEVICE=" << buzzer_device << std::endl;
@@ -184,6 +204,8 @@ static int run_app () {
         std::cout << "[BENCH] NOBGR experiment: no tiler/OSD/BGR, detection rules and column check are OFF (measures raw pipeline throughput)" << std::endl;
     } else if (bench) {
         std::cout << "[BENCH] mode on: Azure disabled, live per-camera FPS every second" << std::endl;
+    } else if (align_on) {
+        // ALIGN: Azure is never configured (no settings read, nothing sent); the captures are local files.
     } else {
         // Azure IoT Hub is optional: missing or empty settings disable telemetry and never stop the app.
         // The key is never printed.
@@ -209,6 +231,15 @@ static int run_app () {
     }
     // Column polygons for the column check (cameras 0 and 1) come from the same config text. Logs each channel.
     set_column_rois(envcfg::roi_columna_polygons(analytics_original), camera_count);
+
+    // ALIGN: the column channels to capture. With none there is nothing to do, so exit before building the pipeline.
+    if (align_on) {
+        align_setup(align_dir, loop, camera_count);
+        if (g_align_progress.expected_count() == 0) {
+            std::cout << "[ALIGN] no column channel with a valid polygon: nothing to capture, exiting" << std::endl;
+            return 0;
+        }
+    }
 
     GeneratedConfigs generated;
     std::string person_cfg  = generated.write("config_infer_person.txt",  resolve_config(models_dir + "/config_infer_person.txt", app_root));

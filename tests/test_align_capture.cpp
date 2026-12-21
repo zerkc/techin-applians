@@ -240,5 +240,70 @@ int main() {
         assert(align_mosaic_path("align/") == "align/mosaic_roi.jpg");
     }
 
+    // ---- AlignProgress: tracks which expected column channels are finished ----
+    {
+        std::vector<int> expected;
+        expected.push_back(0);
+        expected.push_back(1);
+        AlignProgress p(expected);
+        assert(p.expected_count() == 2);
+        assert(p.finished_count() == 0);
+        assert(!p.complete());
+        assert(!p.is_finished(0));
+        assert(p.pending().size() == 2 && p.pending()[0] == 0 && p.pending()[1] == 1);
+
+        p.finish(1);
+        assert(p.is_finished(1));
+        assert(p.finished_count() == 1);
+        assert(!p.complete());
+        assert(p.pending().size() == 1 && p.pending()[0] == 0);
+
+        // Finishing the same channel twice does not count twice.
+        p.finish(1);
+        assert(p.finished_count() == 1);
+
+        p.finish(0);
+        assert(p.complete());
+        assert(p.finished_count() == 2);
+        assert(p.pending().empty());
+    }
+
+    // ---- AlignProgress: indices that are not expected are ignored ----
+    {
+        std::vector<int> expected;
+        expected.push_back(1);
+        AlignProgress p(expected);
+        p.finish(0);     // camera 0 has no column polygon in this setup
+        p.finish(7);
+        p.finish(-1);
+        assert(p.finished_count() == 0);
+        assert(!p.is_finished(0));
+        assert(!p.complete());
+        p.finish(1);
+        assert(p.complete());
+    }
+
+    // ---- AlignProgress: no expected channels means complete at once (caller decides to exit) ----
+    {
+        AlignProgress none((std::vector<int>()));
+        assert(none.expected_count() == 0);
+        assert(none.complete());
+        assert(none.pending().empty());
+
+        AlignProgress default_built;
+        assert(default_built.complete());
+        assert(default_built.expected_count() == 0);
+    }
+
+    // ---- AlignProgress: a single channel completes on its own ----
+    {
+        std::vector<int> one;
+        one.push_back(0);
+        AlignProgress p(one);
+        assert(!p.complete());
+        p.finish(0);
+        assert(p.complete());
+    }
+
     return 0;
 }
