@@ -222,8 +222,8 @@ build/refined_main.o: src/main.cpp /usr/include/gstreamer-1.0/gst/gst.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvdsmeta.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufaudio.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvds_latency_meta.h \
- src/analitica_columna.hpp src/guardar_jpeg.hpp src/cooldown_manager.hpp \
- src/epp_processor.hpp \
+ src/analitica_columna.hpp src/guardar_jpeg.hpp src/align_capture.hpp \
+ src/buzzer.hpp src/epp_processor.hpp \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurftransform.h \
  /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h \
@@ -472,7 +472,8 @@ src/probes.hpp:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvds_latency_meta.h:
 src/analitica_columna.hpp:
 src/guardar_jpeg.hpp:
-src/cooldown_manager.hpp:
+src/align_capture.hpp:
+src/buzzer.hpp:
 src/epp_processor.hpp:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurface.h:
 /opt/nvidia/deepstream/deepstream/sources/includes/nvbufsurftransform.h:
