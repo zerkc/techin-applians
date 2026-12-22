@@ -67,6 +67,41 @@ inline char buzzer_byte(int cloud_code) {
     }
 }
 
+// Time the Nano is busy after it receives `byte`, in milliseconds. Returns 0 for any other byte.
+// Why this exists: the Nano firmware (firmware/buzzer_nano/buzzer_nano.ino) blocks in delay() while a pattern
+// plays, and then flushes its serial input. A byte received during a pattern is discarded, so the writer must
+// wait this long before the next byte. The values are the firmware pattern lengths (1570, 1320 and 1380 ms)
+// plus a small margin.
+inline long long buzzer_pattern_ms(char byte) {
+    switch (byte) {
+        case '1': return 1750;
+        case '2': return 1500;
+        case '3': return 1550;
+        default:  return 0;
+    }
+}
+
+// Tracks when the Nano is free again, so the writer never sends a byte while a pattern is still playing.
+// Pure: the clock is injected in milliseconds. Not thread-safe: the single worker thread is the only user.
+class BuzzerPacer {
+public:
+    BuzzerPacer() : busy_until_ms_(0) {}
+
+    // Records a successful write of `byte` at now_ms: the Nano is busy for buzzer_pattern_ms(byte).
+    void wrote(char byte, long long now_ms) {
+        busy_until_ms_ = now_ms + buzzer_pattern_ms(byte);
+    }
+
+    // Milliseconds left before the next byte may be written. 0 when free; never negative.
+    long long wait_ms(long long now_ms) const {
+        long long left = busy_until_ms_ - now_ms;
+        return left > 0 ? left : 0;
+    }
+
+private:
+    long long busy_until_ms_;
+};
+
 struct BuzzerEntry {
     char byte;               // byte to write to the Nano
     long long enqueued_ms;   // clock value when the notification was enqueued

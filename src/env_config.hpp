@@ -367,6 +367,17 @@ inline int rtsp_giveup_seconds(const Config& cfg, int fallback) {
     return seconds;
 }
 
+// BUZZER_REPEAT_SECONDS: integer >= 2. While a helmet or short-sleeves infraction keeps being detected, the buzzer
+// repeats at this interval. Unset or empty gives `fallback`.
+// Throws std::runtime_error naming the key for a non-integer, or for a value below 2.
+inline int buzzer_repeat_seconds(const Config& cfg, int fallback) {
+    int seconds = cfg.get_int("BUZZER_REPEAT_SECONDS", fallback);
+    if (seconds < 2) {
+        throw std::runtime_error("BUZZER_REPEAT_SECONDS must be 2 or more, got " + std::to_string(seconds));
+    }
+    return seconds;
+}
+
 }  // namespace envcfg
 
 #endif  // ENV_CONFIG_HPP

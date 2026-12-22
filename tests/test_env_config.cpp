@@ -185,6 +185,23 @@ static void test_rtsp_giveup_seconds_parsing() {
     assert(throws_with([&] { envcfg::rtsp_giveup_seconds(Config::from_text("RTSP_GIVEUP_SECONDS=1.5\n"), 300); }, "RTSP_GIVEUP_SECONDS"));
 }
 
+static void test_buzzer_repeat_seconds_parsing() {
+    unsetenv("BUZZER_REPEAT_SECONDS");
+    // Unset and empty fall back to the caller's default (5).
+    assert(envcfg::buzzer_repeat_seconds(Config::from_text(""), 5) == 5);
+    assert(envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=\n"), 5) == 5);
+    // Valid integers from 2 up; 2 is the minimum and is accepted.
+    assert(envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=2\n"), 5) == 2);
+    assert(envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=5\n"), 5) == 5);
+    assert(envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=30\n"), 5) == 30);
+    // 1, 0, negative, non-integer and garbage values are startup errors that name the key.
+    assert(throws_with([&] { envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=1\n"), 5); }, "BUZZER_REPEAT_SECONDS"));
+    assert(throws_with([&] { envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=0\n"), 5); }, "BUZZER_REPEAT_SECONDS"));
+    assert(throws_with([&] { envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=-3\n"), 5); }, "BUZZER_REPEAT_SECONDS"));
+    assert(throws_with([&] { envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=abc\n"), 5); }, "BUZZER_REPEAT_SECONDS"));
+    assert(throws_with([&] { envcfg::buzzer_repeat_seconds(Config::from_text("BUZZER_REPEAT_SECONDS=1.5\n"), 5); }, "BUZZER_REPEAT_SECONDS"));
+}
+
 static void test_replace_all_replaces_every_occurrence() {
     assert(envcfg::replace_all("@APP_ROOT@/a @APP_ROOT@/b", "@APP_ROOT@", "/workspace") == "/workspace/a /workspace/b");
     assert(envcfg::replace_all("no token here", "@APP_ROOT@", "/x") == "no token here");
@@ -375,6 +392,7 @@ int main() {
     test_alert_cooldown_seconds_parsing();
     test_rtsp_stall_seconds_parsing();
     test_rtsp_giveup_seconds_parsing();
+    test_buzzer_repeat_seconds_parsing();
     test_replace_all_replaces_every_occurrence();
     test_roi_stream_ids_reads_group_headers_only();
     test_tiler_grid_keeps_1x2_for_two_cameras();

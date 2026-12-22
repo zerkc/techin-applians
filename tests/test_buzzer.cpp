@@ -25,6 +25,43 @@ int main() {
         }
     }
 
+    // ---- buzzer_pattern_ms: how long the Nano is busy after each byte ----
+    assert(buzzer_pattern_ms('1') == 1750);
+    assert(buzzer_pattern_ms('2') == 1500);
+    assert(buzzer_pattern_ms('3') == 1550);
+    assert(buzzer_pattern_ms('\0') == 0);
+    assert(buzzer_pattern_ms('4') == 0);
+    assert(buzzer_pattern_ms('x') == 0);
+
+    // ---- BuzzerPacer: free at start, busy for the pattern length after a write ----
+    {
+        BuzzerPacer p;
+        assert(p.wait_ms(0) == 0);
+        assert(p.wait_ms(123456) == 0);
+    }
+    {
+        BuzzerPacer p;
+        p.wrote('1', 1000);
+        assert(p.wait_ms(1000) == 1750);
+        assert(p.wait_ms(2000) == 750);   // counts down
+        assert(p.wait_ms(2750) == 0);     // exactly free at the end of the pattern
+        assert(p.wait_ms(9999) == 0);     // never negative
+    }
+    {
+        // A second write restarts the busy window from its own time.
+        BuzzerPacer p;
+        p.wrote('1', 0);                  // busy until 1750
+        p.wrote('2', 1000);               // busy until 1000 + 1500 = 2500
+        assert(p.wait_ms(1000) == 1500);
+        assert(p.wait_ms(2500) == 0);
+    }
+    {
+        // Unknown byte: no busy time.
+        BuzzerPacer p;
+        p.wrote('\0', 500);
+        assert(p.wait_ms(500) == 0);
+    }
+
     // ---- Success: a delivered entry is removed and never handed out again ----
     {
         BuzzerRetryQueue q;

@@ -40,6 +40,7 @@ handled the same way.
 | `DEBUG` | `false` | `1` logs the `[REGLA COMPILADA]` line of compliant events (codes 20 and 21). They are never sent to Azure or the buzzer, with or without it. |
 | `BUZZER_ENABLED` | `0` | `1` enables the Arduino Nano buzzer. Off: no serial port is opened and no thread starts. |
 | `BUZZER_DEVICE` | `/dev/ttyUSB0` | Serial port of the Nano (9600 8N1). Used only when `BUZZER_ENABLED=1`. |
+| `BUZZER_REPEAT_SECONDS` | `5` | While a helmet (10) or short-sleeves (11) infraction keeps being detected, the buzzer repeats at this interval, integer 2 or more. Independent of `ALERT_COOLDOWN_SECONDS`, which still controls Azure. |
 | `ENV_FILE` | `./.env` | Path of the `.env` file to read. |
 
 `ALERT_COOLDOWN_SECONDS` sets how long the same camera, tracker (person or column) and event code stay blocked after an alert: a repeat inside that window writes no snapshot and sends nothing, while a different event code, tracker or camera is not affected.
